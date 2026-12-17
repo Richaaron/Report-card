@@ -1,7 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
-import { ConvexProvider, ConvexReactClient } from "convex/react";
+import { ConvexReactClient } from "convex/react";
+import { ConvexAuthProvider } from "@convex-dev/auth/react";
+import { api } from "../convex/_generated/api";
 import App from "./App";
 import "./styles.css";
 
@@ -12,7 +14,16 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <BrowserRouter>
       {convex ? (
-        <ConvexProvider client={convex}><App /></ConvexProvider>
+        <ConvexAuthProvider
+          client={convex}
+          api={{
+            refreshSession: api.auth.refreshSession,
+            signOut: api.auth.signOut,
+            isAuthenticated: api.auth.isAuthenticated,
+          }}
+        >
+          <App />
+        </ConvexAuthProvider>
       ) : (
         <App />
       )}

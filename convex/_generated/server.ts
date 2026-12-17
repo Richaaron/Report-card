@@ -37,3 +37,11 @@ export type MutationCtx = GenericMutationCtx<DataModel>;
 export type ActionCtx = GenericActionCtx<DataModel>;
 export type DatabaseReader = GenericDatabaseReader<DataModel>;
 export type DatabaseWriter = GenericDatabaseWriter<DataModel>;
+
+type Env = {
+  readonly AUTH_GOOGLE_CLIENT_ID: string;
+  readonly AUTH_GOOGLE_CLIENT_SECRET: string;
+  readonly INITIAL_ADMIN_EMAIL: string;
+};
+
+export const env: Env = (globalThis as unknown as { process: { env: Env } }).process.env;

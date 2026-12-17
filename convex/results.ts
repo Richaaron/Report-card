@@ -1,16 +1,8 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { requireStaffRole } from "./authUsers";
 import { calculateTotal, DEFAULT_BASIC_GRADES, DEFAULT_SSS_GRADES, getClassStatistics, getGrade, rankScores } from "./grading";
 import { validateEnrollment } from "./nerdcValidation";
-
-async function requireRole(ctx: MutationCtx | QueryCtx, roles: string[]) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity?.email) throw new Error("Authentication is required.");
-  const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email!)).unique();
-  if (!user?.isActive || !roles.includes(user.role)) throw new Error("You do not have permission to perform this action.");
-  return user;
-}
 
 const traitValues = v.object({
   punctuality: v.number(), neatness: v.number(), honesty: v.number(), politeness: v.number(), selfControl: v.number(), attentiveness: v.number(),
@@ -31,7 +23,7 @@ export const saveScore = mutation({
     exam: v.number(),
   },
   handler: async (ctx, args) => {
-    const teacher = await requireRole(ctx, ["subject_teacher", "admin"]);
+    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
     const [student, subject, schoolClass, term, settings, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -90,7 +82,7 @@ export const saveMilestone = mutation({
     eccdeMilestone: v.union(v.literal("Emerging"), v.literal("Developing"), v.literal("Achieved")),
   },
   handler: async (ctx, args) => {
-    const teacher = await requireRole(ctx, ["subject_teacher", "admin"]);
+    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
     const [student, subject, schoolClass, term, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -119,7 +111,7 @@ export const saveMilestone = mutation({
 export const submitSubjectResults = mutation({
   args: { classId: v.id("classes"), subjectId: v.id("subjects"), termId: v.id("terms") },
   handler: async (ctx, { classId, subjectId, termId }) => {
-    const teacher = await requireRole(ctx, ["subject_teacher", "admin"]);
+    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
     const term = await ctx.db.get(termId);
     const schoolClass = await ctx.db.get(classId);
     if (!term || !schoolClass || term.isPublished) throw new Error("Term or class is unavailable or already published.");
@@ -150,7 +142,7 @@ export const submitSubjectResults = mutation({
 export const approveClassResults = mutation({
   args: { classId: v.id("classes"), termId: v.id("terms") },
   handler: async (ctx, { classId, termId }) => {
-    await requireRole(ctx, ["admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const rows = await ctx.db.query("scores").withIndex("by_term_status", (q) => q.eq("termId", termId).eq("status", "submitted")).collect();
     const selected = rows.filter((row) => row.classId === classId);
     if (!selected.length) throw new Error("There are no submitted scores to approve.");
@@ -162,7 +154,7 @@ export const approveClassResults = mutation({
 export const approveTermReports = mutation({
   args: { classId: v.id("classes"), termId: v.id("terms"), principalComment: v.optional(v.string()) },
   handler: async (ctx, { classId, termId, principalComment }) => {
-    await requireRole(ctx, ["admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const term = await ctx.db.get(termId);
     if (!term || term.isPublished) throw new Error("Term is unavailable or already published.");
     const reports = await ctx.db.query("termReports").withIndex("by_class_term", (q) => q.eq("classId", classId).eq("termId", termId)).collect();
@@ -177,7 +169,7 @@ export const approveTermReports = mutation({
 export const publishTerm = mutation({
   args: { termId: v.id("terms") },
   handler: async (ctx, { termId }) => {
-    await requireRole(ctx, ["admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const term = await ctx.db.get(termId);
     if (!term) throw new Error("Term not found.");
     const scores = await ctx.db.query("scores").withIndex("by_term_status", (q) => q.eq("termId", termId).eq("status", "submitted")).collect();
@@ -210,7 +202,7 @@ export const saveTermReport = mutation({
     formTeacherComment: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await requireRole(ctx, ["form_teacher", "admin"]);
+    const user = await requireStaffRole(ctx, ["form_teacher", "admin"]);
     const [student, schoolClass, term] = await Promise.all([ctx.db.get(args.studentId), ctx.db.get(args.classId), ctx.db.get(args.termId)]);
     if (!student || student.currentClassId !== args.classId || !schoolClass || !term || term.sessionId !== args.sessionId) {
       throw new Error("Student, class, term, and session do not match.");
@@ -256,7 +248,7 @@ export const saveTermReport = mutation({
 export const classBroadsheet = query({
   args: { classId: v.id("classes"), termId: v.id("terms") },
   handler: async (ctx, { classId, termId }) => {
-    const user = await requireRole(ctx, ["admin", "form_teacher", "subject_teacher"]);
+    const user = await requireStaffRole(ctx, ["admin", "form_teacher", "subject_teacher"]);
     const [schoolClass, term, students, subjects, scores, reports] = await Promise.all([
       ctx.db.get(classId),
       ctx.db.get(termId),
@@ -287,7 +279,7 @@ export const classBroadsheet = query({
 export const promoteClass = mutation({
   args: { classId: v.id("classes"), termId: v.id("terms"), passAverage: v.number() },
   handler: async (ctx, { classId, termId, passAverage }) => {
-    await requireRole(ctx, ["admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     if (passAverage < 0 || passAverage > 100) throw new Error("Promotion threshold must be between 0 and 100.");
     const term = await ctx.db.get(termId);
     const schoolClass = await ctx.db.get(classId);
@@ -340,7 +332,7 @@ export const promoteClass = mutation({
 export const validateStudentSubjects = query({
   args: { studentId: v.id("students"), sessionId: v.id("sessions") },
   handler: async (ctx, { studentId, sessionId }) => {
-    await requireRole(ctx, ["admin", "form_teacher"]);
+    await requireStaffRole(ctx, ["admin", "form_teacher"]);
     const [student, registrations] = await Promise.all([
       ctx.db.get(studentId),
       ctx.db.query("studentSubjects").withIndex("by_student_session", (q) => q.eq("studentId", studentId).eq("sessionId", sessionId)).collect(),

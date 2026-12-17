@@ -1,6 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
+import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useSignInWithGoogle, useOauth } from "@convex-dev/auth/methods/google/react";
 import {
   ArrowDownToLine, ArrowRight, Bell, BookOpenCheck, Check, ChevronDown, ChevronLeft,
   ChevronRight, CircleHelp, ClipboardCheck, ClipboardList, FileSpreadsheet, FileText,
@@ -8,6 +10,7 @@ import {
   Settings2, ShieldCheck, Sparkles, Table2, Upload, UsersRound, X,
 } from "lucide-react";
 import { navItems, students as initialStudents, subjects, type Student } from "./data";
+import { api } from "../convex/_generated/api";
 
 const iconMap = { LayoutDashboard, UsersRound, ClipboardList, Table2, FileText, Settings2 };
 const roleOptions = ["Administrator", "Subject teacher", "Form teacher", "Parent portal"];
@@ -345,12 +348,31 @@ function SettingsPage() {
             ["Middle Basic", "Primary 4–6 · 11–13 subjects"],
             ["Junior Secondary", "JSS 1–3 · 12–14 subjects"],
             ["Senior Secondary", "SSS 1–3 · 8–9 subjects + track electives"],
-          ].map(([title, detail]) => <div key={title}><span className="check-circle"><Check size={13} /></span><strong>{title}</strong><span>{detail}</span></div>)}</div><button className="btn btn-primary" onClick={() => window.alert("Connect and authenticate a Convex deployment before seeding the curriculum.")}><Sparkles size={15} />Seed NERDC curriculum</button></div> : <div className="settings-form"><label>School name<input defaultValue="Greenfield Academy" /></label><label>School address<input defaultValue="12 Unity Crescent, Ikeja, Lagos State" /></label><label>School motto<input defaultValue="Excellence through knowledge, character and service" /></label><div className="settings-callout"><ShieldCheck size={17} /><span>School settings are securely managed by your administrator.</span></div></div>}
+          ].map(([title, detail]) => <div key={title}><span className="check-circle"><Check size={13} /></span><strong>{title}</strong><span>{detail}</span></div>)}</div>{import.meta.env.VITE_CONVEX_URL ? <CurriculumSeedButton /> : <button className="btn btn-primary" disabled><Sparkles size={15} />Configure Convex to seed</button>}</div> : <div className="settings-form"><label>School name<input defaultValue="Greenfield Academy" /></label><label>School address<input defaultValue="12 Unity Crescent, Ikeja, Lagos State" /></label><label>School motto<input defaultValue="Excellence through knowledge, character and service" /></label><div className="settings-callout"><ShieldCheck size={17} /><span>School settings are securely managed by your administrator.</span></div></div>}
         </section>
         <section className="panel settings-panel compact-settings"><h3>Current academic session</h3><div className="setting-row"><div><strong>2025/2026</strong><span>2nd Term · In progress</span></div><button className="btn btn-secondary">Manage session</button></div><div className="setting-row"><div><strong>Assessment weighting</strong><span>CA 1 20% · CA 2 20% · Examination 60%</span></div><button className="plain-link">Edit <ArrowRight size={14} /></button></div></section>
       </div>
     </div>
   </>;
+}
+
+function CurriculumSeedButton() {
+  const seed = useMutation(api.seedNerdc.seedNerdc);
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  async function seedCurriculum() {
+    setPending(true);
+    setMessage("");
+    try {
+      const result = await seed({});
+      setMessage(result.message);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Curriculum seeding failed.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return <div className="seed-action"><button className="btn btn-primary" onClick={seedCurriculum} disabled={pending}><Sparkles size={15} />{pending ? "Seeding…" : "Seed NERDC curriculum"}</button>{message && <span role="status">{message}</span>}</div>;
 }
 
 function ParentPortal() {
@@ -360,11 +382,48 @@ function ParentPortal() {
   return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div>{!loggedIn ? <section className="portal-card"><div className="portal-icon"><GraduationCap size={23} /></div><h1>Welcome back</h1><p>Sign in to view your child’s published school results.</p><form onSubmit={(event) => { event.preventDefault(); setLoggedIn(true); }}><label>Admission number<input required value={admission} onChange={(event) => setAdmission(event.target.value)} placeholder="e.g. NGA/24/001" /></label><label>Parent access PIN<input required type="password" inputMode="numeric" minLength={4} maxLength={12} value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Enter your PIN" /></label><button className="btn btn-primary">View results <ArrowRight size={16} /></button></form><small>Your PIN was provided by the school administrator.</small></section> : <section className="portal-card portal-results"><div className="success-icon"><Check size={21} /></div><h1>Results are not published yet</h1><p>We couldn’t find published term reports for this admission number. Please check back after the school publishes results.</p><button className="btn btn-secondary" onClick={() => setLoggedIn(false)}>Back to sign in</button></section>}<span className="portal-foot">Secure parent portal · Greenfield Academy</span></div>;
 }
 
+function StaffSignIn() {
+  const { signIn } = useSignInWithGoogle(api.auth);
+  const { flowError } = useOauth();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleSignIn() {
+    setPending(true);
+    setError(null);
+    try {
+      const result = await signIn({ redirectTo: window.location.origin });
+      if (result.status === "error") setError("Sign-in could not be started. Check the Google OAuth configuration.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Google sign-in failed. Please try again.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const flowErrorMessage = flowError
+    ? flowError.error === "ACCESS_DENIED"
+      ? "Google sign-in was cancelled."
+      : "Google sign-in failed. Please try again."
+    : null;
+
+  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><div className="portal-icon"><ShieldCheck size={22} /></div><h1>Staff sign in</h1><p>Sign in with your school Google account to manage classes and results.</p>{(error || flowErrorMessage) && <div className="auth-error" role="alert">{error ?? flowErrorMessage}</div>}<button className="btn btn-primary" onClick={handleSignIn} disabled={pending}>{pending ? "Connecting…" : "Continue with Google"}<ArrowRight size={16} /></button><small>Only active school accounts can access staff tools.</small></section><span className="portal-foot">Secure staff access · Greenfield Academy</span></div>;
+}
+
+function AuthenticationBoundary({ children }: { children: ReactNode }) {
+  const { isLoading, isAuthenticated } = useConvexAuth();
+  const user = useQuery(api.authUsers.currentUser, isAuthenticated ? {} : "skip");
+  if (isLoading || (isAuthenticated && user === undefined)) return <div className="auth-loading">Checking your secure session…</div>;
+  if (!isAuthenticated) return <StaffSignIn />;
+  if (!user?.isActive) return <div className="portal-wrap"><section className="portal-card"><h1>Account access unavailable</h1><p>Your school account is inactive or has not been provisioned. Contact the school administrator.</p></section></div>;
+  return children;
+}
+
 export default function App() {
   const [rows, setRows] = useState<Student[]>(initialStudents);
   const location = useLocation();
   if (location.pathname === "/portal") return <ParentPortal />;
-  return <Shell><Routes>
+  const staffRoutes = <Shell><Routes>
     <Route path="/" element={<Navigate to="/dashboard" replace />} />
     <Route path="/dashboard" element={<Dashboard />} />
     <Route path="/students" element={<StudentsPage rows={rows} setRows={setRows} />} />
@@ -374,4 +433,7 @@ export default function App() {
     <Route path="/settings" element={<SettingsPage />} />
     <Route path="*" element={<Dashboard />} />
   </Routes></Shell>;
+  return import.meta.env.VITE_CONVEX_URL
+    ? <AuthenticationBoundary>{staffRoutes}</AuthenticationBoundary>
+    : staffRoutes;
 }

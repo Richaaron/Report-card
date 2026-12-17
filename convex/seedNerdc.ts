@@ -1,5 +1,6 @@
 import { mutation } from "./_generated/server";
 import { curriculumSubjects, type SchoolSection, type SssTrack } from "./nerdcValidation";
+import { requireStaffRole } from "./authUsers";
 
 const sections: SchoolSection[] = [
   "pre_nursery",
@@ -29,10 +30,7 @@ function subjectCode(section: SchoolSection, name: string) {
 export const seedNerdc = mutation({
   args: {},
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) throw new Error("Sign in as an administrator to seed the curriculum.");
-    const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email ?? "")).unique();
-    if (!user || user.role !== "admin" || !user.isActive) throw new Error("Only an active administrator can seed the curriculum.");
+    await requireStaffRole(ctx, ["admin"]);
 
     let created = 0;
     for (const section of sections) {

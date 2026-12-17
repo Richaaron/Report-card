@@ -11,12 +11,18 @@ npm run dev
 
 The interface includes the school overview, student import template, score-entry grid, class broadsheet, printable A4 report card, setup panels, and parent portal preview. Spreadsheet import/export uses the maintained SheetJS-compatible `@e965/xlsx` package.
 
-## Connect Convex
+## Connect Convex and Google sign-in
 
-1. Configure a Convex deployment with `npx convex dev` and select your deployment.
-2. Set `VITE_CONVEX_URL` in `.env.local` to the deployment URL; `.env.example` shows the format.
-3. Run `npx convex codegen` after selecting the deployment, then deploy functions with `npx convex dev`.
-4. Configure an identity provider for Convex Auth and create the initial active administrator account before using role-protected mutations. Functions authorize staff through the email in the Convex identity and the `users` role table.
+The GitHub Actions workflow deploys Convex when all required repository secrets are present. Add these in **Settings → Secrets and variables → Actions**:
+
+- `CONVEX_DEPLOY_KEY`
+- `AUTH_GOOGLE_CLIENT_ID`
+- `AUTH_GOOGLE_CLIENT_SECRET`
+- `INITIAL_ADMIN_EMAIL`
+
+Create a Google OAuth web client and add `https://<deployment-name>.convex.site/oauth/google/callback` as an authorized redirect URI. Add `http://localhost:5173` as an authorized JavaScript origin for local development. Set the three Google/admin environment values in the workflow secrets; the workflow copies them into the Convex deployment before deploying.
+
+Set `VITE_CONVEX_URL` in `.env.local` for local development. The first verified Google sign-in for `INITIAL_ADMIN_EMAIL` creates the administrator account; other staff must first be provisioned by that administrator. The initial administrator email is stored as a GitHub secret rather than in source.
 
 Convex schema, indexes, seed mutation, enrollment validation, grading, student setup, score/report workflows, promotion, secure PIN hashing, and published-report lookup are in `convex/`. Storage IDs are used for school logos, signatures, and student portraits.
 
@@ -28,4 +34,4 @@ npm run build
 npm audit
 ```
 
-The frontend currently displays sample records until it is connected to a configured deployment. Authentication-provider setup and the production integration of each screen with its Convex query/mutation are deployment work; do not use the sample UI state as a live student record source.
+Staff sign-in and the NERDC seed action use Convex. Other screens still display sample/in-memory records and are not a live source of student data.

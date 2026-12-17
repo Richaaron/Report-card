@@ -1,13 +1,7 @@
 import { v } from "convex/values";
-import { mutation, type MutationCtx } from "./_generated/server";
+import { mutation } from "./_generated/server";
 import { createPinSalt, hashParentPin } from "./pin";
-
-async function requireAdministrator(ctx: MutationCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity?.email) throw new Error("Authentication is required.");
-  const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email!)).unique();
-  if (!user?.isActive || user.role !== "admin") throw new Error("Only an active administrator can manage student records.");
-}
+import { requireStaffRole } from "./authUsers";
 
 export const createStudent = mutation({
   args: {
@@ -21,7 +15,7 @@ export const createStudent = mutation({
     parentPin: v.string(),
   },
   handler: async (ctx, args) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     const admissionNumber = args.admissionNumber.trim();
     if (!admissionNumber || !args.firstName.trim() || !args.lastName.trim()) throw new Error("Admission number and student name are required.");
     if (!/^\d{4,12}$/.test(args.parentPin)) throw new Error("Parent access PIN must contain 4–12 digits.");
@@ -49,7 +43,7 @@ export const createStudent = mutation({
 export const resetParentPin = mutation({
   args: { studentId: v.id("students"), parentPin: v.string() },
   handler: async (ctx, { studentId, parentPin }) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     if (!/^\d{4,12}$/.test(parentPin)) throw new Error("Parent access PIN must contain 4–12 digits.");
     const student = await ctx.db.get(studentId);
     if (!student) throw new Error("Student not found.");

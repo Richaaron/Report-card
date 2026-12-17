@@ -1,16 +1,10 @@
 import { v } from "convex/values";
-import { mutation, type MutationCtx } from "./_generated/server";
+import { mutation } from "./_generated/server";
+import { requireStaffRole } from "./authUsers";
 
 const section = v.union(v.literal("pre_nursery"), v.literal("nursery"), v.literal("lower_basic"), v.literal("middle_basic"), v.literal("jss"), v.literal("sss"));
 const role = v.union(v.literal("admin"), v.literal("subject_teacher"), v.literal("form_teacher"), v.literal("parent"));
 const grade = v.array(v.object({ min: v.number(), grade: v.string(), remark: v.string() }));
-
-async function requireAdministrator(ctx: MutationCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity?.email) throw new Error("Authentication is required.");
-  const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email!)).unique();
-  if (!user?.isActive || user.role !== "admin") throw new Error("Only an active administrator can change school setup.");
-}
 
 export const saveSchoolSettings = mutation({
   args: {
@@ -26,7 +20,7 @@ export const saveSchoolSettings = mutation({
     sssGradingScale: grade,
   },
   handler: async (ctx, args) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     if (!args.schoolName.trim() || !args.address.trim()) throw new Error("School name and address are required.");
     if ([args.ca1Max, args.ca2Max, args.examMax].some((value) => value < 0) || args.ca1Max + args.ca2Max + args.examMax !== 100) {
       throw new Error("CA 1, CA 2 and exam weightings must be non-negative and total 100.");
@@ -46,7 +40,7 @@ export const saveSchoolSettings = mutation({
 export const createSession = mutation({
   args: { name: v.string() },
   handler: async (ctx, { name }) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     if (!/^\d{4}\/\d{4}$/.test(name)) throw new Error("Use a session name in the format 2025/2026.");
     if (await ctx.db.query("sessions").withIndex("by_name", (q) => q.eq("name", name)).unique()) throw new Error("That session already exists.");
     const currentSessions = await ctx.db.query("sessions").withIndex("by_current", (q) => q.eq("isCurrent", true)).collect();
@@ -78,7 +72,7 @@ export const createClass = mutation({
     formTeacherId: v.optional(v.id("users")),
   },
   handler: async (ctx, args) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     if (!args.name.trim() || !args.arm.trim() || !Number.isInteger(args.levelOrder) || args.levelOrder < 1 || args.levelOrder > 14) {
       throw new Error("Class name, arm, and level order from 1 to 14 are required.");
     }
@@ -102,7 +96,7 @@ export const createClass = mutation({
 export const createUser = mutation({
   args: { name: v.string(), email: v.string(), role, isActive: v.boolean() },
   handler: async (ctx, args) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     const email = args.email.trim().toLowerCase();
     if (!args.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a name and a valid email address.");
     if (await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", email)).unique()) throw new Error("A staff account with that email already exists.");
@@ -118,7 +112,7 @@ export const assignTeacher = mutation({
     sessionId: v.id("sessions"),
   },
   handler: async (ctx, args) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     const [teacher, schoolClass, subject, session] = await Promise.all([
       ctx.db.get(args.teacherId), ctx.db.get(args.classId), ctx.db.get(args.subjectId), ctx.db.get(args.sessionId),
     ]);
@@ -136,7 +130,7 @@ export const assignTeacher = mutation({
 export const createStorageUploadUrl = mutation({
   args: {},
   handler: async (ctx) => {
-    await requireAdministrator(ctx);
+    await requireStaffRole(ctx, ["admin"]);
     return await ctx.storage.generateUploadUrl();
   },
 });

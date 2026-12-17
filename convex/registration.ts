@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { validateEnrollment } from "./nerdcValidation";
+import { requireStaffRole } from "./authUsers";
 
 export const registerStudentSubjects = mutation({
   args: {
@@ -9,10 +10,7 @@ export const registerStudentSubjects = mutation({
     subjectIds: v.array(v.id("subjects")),
   },
   handler: async (ctx, { studentId, sessionId, subjectIds }) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity?.email) throw new Error("Authentication is required.");
-    const user = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", identity.email!)).unique();
-    if (!user?.isActive || !["admin", "form_teacher"].includes(user.role)) throw new Error("You do not have permission to register subjects.");
+    await requireStaffRole(ctx, ["admin", "form_teacher"]);
     const student = await ctx.db.get(studentId);
     if (!student || student.status !== "active") throw new Error("Active student not found.");
     const schoolClass = await ctx.db.get(student.currentClassId);

@@ -243,6 +243,7 @@ kbd{font-family:inherit;padding:2px 4px;border:1px solid #e1e6e0;border-radius:3
 .curriculum-list{display:flex;flex-direction:column;margin:0 0 14px}.curriculum-list>div{height:36px;display:flex;align-items:center;gap:8px;border-bottom:1px solid #f0f2ef}
 .check-circle{width:17px;height:17px;background:#eef6ef;color:#51815d;border-radius:50%;display:grid;place-items:center}
 .curriculum-list strong{font-size:9px;width:115px}.curriculum-list>div>span:last-child{font-size:9px;color:#89938b}
+.seed-action{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.seed-action>span{font-size:9px;color:#5d795f}
 .portal-wrap{min-height:100vh;background:#f7f8f6;display:flex;flex-direction:column;align-items:center;padding:29px 20px}
 .portal-brand{display:flex;align-items:center;gap:8px;align-self:flex-start;color:#2e6248;font-family:Manrope,sans-serif;font-size:13px}
 .portal-brand .brand-mark{width:30px;height:30px}
@@ -255,6 +256,8 @@ kbd{font-family:inherit;padding:2px 4px;border:1px solid #e1e6e0;border-radius:3
 .portal-card>small{display:block;text-align:center;margin-top:16px;font-size:9px;color:#99a19a}
 .portal-results .btn{width:100%;margin-top:8px}
 .portal-foot{font-size:9px;color:#9aa39b;margin:0 auto 6px}
+.auth-error{margin:0 0 12px;border:1px solid #efd6d0;background:#fbf0ed;border-radius:5px;padding:9px 10px;color:#a35f51;font-size:9px;line-height:1.5}
+.auth-loading{min-height:100vh;display:grid;place-items:center;color:#748078;font-size:12px}
 .mobile-menu,.sidebar-close{display:none}
 .mobile-backdrop{display:none}
 @media(max-width:1100px){.main-area .page-content{padding-left:25px;padding-right:25px}.topbar{padding:0 25px}.dashboard-grid{grid-template-columns:1.1fr 1fr}.data-table td,.data-table th{padding-left:9px;padding-right:9px}.traits-grid{gap:12px}}
