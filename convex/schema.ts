@@ -1,0 +1,137 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+
+const termName = v.union(v.literal("1st Term"), v.literal("2nd Term"), v.literal("3rd Term"));
+const track = v.union(v.literal("science"), v.literal("humanities"), v.literal("business"));
+const scoreStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("approved"));
+const reportStatus = v.union(v.literal("draft"), v.literal("submitted"), v.literal("approved"), v.literal("published"));
+const rating = v.number();
+const affective = v.object({
+  punctuality: rating,
+  neatness: rating,
+  honesty: rating,
+  politeness: rating,
+  selfControl: rating,
+  attentiveness: rating,
+});
+const psychomotor = v.object({
+  handwriting: rating,
+  sports: rating,
+  verbalFluency: rating,
+  musicalSkills: rating,
+  handlingTools: rating,
+});
+
+export default defineSchema({
+  schoolSettings: defineTable({
+    schoolName: v.string(),
+    logoStorageId: v.optional(v.id("_storage")),
+    motto: v.optional(v.string()),
+    address: v.string(),
+    principalSignatureStorageId: v.optional(v.id("_storage")),
+    ca1Max: v.number(),
+    ca2Max: v.number(),
+    examMax: v.number(),
+    basicGradingScale: v.array(v.object({ min: v.number(), grade: v.string(), remark: v.string() })),
+    sssGradingScale: v.array(v.object({ min: v.number(), grade: v.string(), remark: v.string() })),
+  }).index("by_school", ["schoolName"]),
+  sessions: defineTable({
+    name: v.string(),
+    isCurrent: v.boolean(),
+  }).index("by_name", ["name"]).index("by_current", ["isCurrent"]),
+  terms: defineTable({
+    sessionId: v.id("sessions"),
+    name: termName,
+    isCurrent: v.boolean(),
+    isPublished: v.boolean(),
+    daysOpened: v.number(),
+    nextTermBegins: v.optional(v.string()),
+  }).index("by_session", ["sessionId"]).index("by_session_term", ["sessionId", "name"]).index("by_current", ["isCurrent"]),
+  classes: defineTable({
+    name: v.string(),
+    arm: v.string(),
+    section: v.union(v.literal("pre_nursery"), v.literal("nursery"), v.literal("lower_basic"), v.literal("middle_basic"), v.literal("jss"), v.literal("sss")),
+    levelOrder: v.number(),
+    sssTrack: v.optional(track),
+    formTeacherId: v.optional(v.id("users")),
+  }).index("by_section_level", ["section", "levelOrder"]).index("by_form_teacher", ["formTeacherId"]),
+  users: defineTable({
+    name: v.string(),
+    email: v.string(),
+    role: v.union(v.literal("admin"), v.literal("subject_teacher"), v.literal("form_teacher"), v.literal("parent")),
+    isActive: v.boolean(),
+  }).index("by_email", ["email"]).index("by_role", ["role"]),
+  teacherAssignments: defineTable({
+    teacherId: v.id("users"),
+    classId: v.id("classes"),
+    subjectId: v.id("subjects"),
+    sessionId: v.id("sessions"),
+  }).index("by_teacher_session", ["teacherId", "sessionId"]).index("by_class_session", ["classId", "sessionId"]),
+  students: defineTable({
+    admissionNumber: v.string(),
+    firstName: v.string(),
+    lastName: v.string(),
+    middleName: v.optional(v.string()),
+    gender: v.union(v.literal("female"), v.literal("male")),
+    passportStorageId: v.optional(v.id("_storage")),
+    currentClassId: v.id("classes"),
+    sssTrack: v.optional(track),
+    parentAccessPinSalt: v.string(),
+    parentAccessPinHash: v.string(),
+    status: v.union(v.literal("active"), v.literal("withdrawn"), v.literal("graduated")),
+  }).index("by_admission", ["admissionNumber"]).index("by_class", ["currentClassId"]).index("by_status_class", ["status", "currentClassId"]),
+  subjects: defineTable({
+    name: v.string(),
+    code: v.string(),
+    section: v.union(v.literal("pre_nursery"), v.literal("nursery"), v.literal("lower_basic"), v.literal("middle_basic"), v.literal("jss"), v.literal("sss")),
+    group: v.string(),
+    isOptional: v.boolean(),
+  }).index("by_code", ["code"]).index("by_section", ["section"]),
+  studentSubjects: defineTable({
+    studentId: v.id("students"),
+    subjectId: v.id("subjects"),
+    sessionId: v.id("sessions"),
+  }).index("by_student_session", ["studentId", "sessionId"]).index("by_subject_session", ["subjectId", "sessionId"]),
+  scores: defineTable({
+    studentId: v.id("students"),
+    subjectId: v.id("subjects"),
+    classId: v.id("classes"),
+    termId: v.id("terms"),
+    sessionId: v.id("sessions"),
+    ca1: v.optional(v.number()),
+    ca2: v.optional(v.number()),
+    exam: v.optional(v.number()),
+    total: v.optional(v.number()),
+    grade: v.optional(v.string()),
+    remark: v.optional(v.string()),
+    eccdeMilestone: v.optional(v.union(v.literal("Emerging"), v.literal("Developing"), v.literal("Achieved"))),
+    subjectPosition: v.optional(v.number()),
+    classHighest: v.optional(v.number()),
+    classLowest: v.optional(v.number()),
+    classAverage: v.optional(v.number()),
+    status: scoreStatus,
+  }).index("by_student_term", ["studentId", "termId"]).index("by_class_term_subject", ["classId", "termId", "subjectId"]).index("by_term_status", ["termId", "status"]),
+  termReports: defineTable({
+    studentId: v.id("students"),
+    classId: v.id("classes"),
+    termId: v.id("terms"),
+    sessionId: v.id("sessions"),
+    daysPresent: v.number(),
+    daysAbsent: v.number(),
+    affective,
+    psychomotor,
+    totalScoreObtained: v.number(),
+    termAverage: v.number(),
+    classPosition: v.optional(v.number()),
+    totalStudentsInClass: v.number(),
+    firstTermAverage: v.optional(v.number()),
+    secondTermAverage: v.optional(v.number()),
+    thirdTermAverage: v.optional(v.number()),
+    annualCumulativeAverage: v.optional(v.number()),
+    annualPosition: v.optional(v.number()),
+    promotionStatus: v.optional(v.union(v.literal("promoted"), v.literal("retained"), v.literal("graduated"))),
+    formTeacherComment: v.optional(v.string()),
+    principalComment: v.optional(v.string()),
+    status: reportStatus,
+  }).index("by_student_term", ["studentId", "termId"]).index("by_class_term", ["classId", "termId"]).index("by_session_term", ["sessionId", "termId"]),
+});
