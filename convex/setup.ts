@@ -1,10 +1,132 @@
 import { v } from "convex/values";
-import { mutation } from "./_generated/server";
-import { requireStaffRole } from "./authUsers";
+import { components } from "./_generated/api";
+import { env } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
+import { hasStaffRole, requireStaffRole } from "./authUsers";
 
 const section = v.union(v.literal("pre_nursery"), v.literal("nursery"), v.literal("lower_basic"), v.literal("middle_basic"), v.literal("jss"), v.literal("sss"));
-const role = v.union(v.literal("admin"), v.literal("subject_teacher"), v.literal("form_teacher"), v.literal("parent"));
+const teacherRole = v.union(v.literal("form_teacher"), v.literal("subject_teacher"));
 const grade = v.array(v.object({ min: v.number(), grade: v.string(), remark: v.string() }));
+
+export const bootstrapAdmin = mutation({
+  args: {
+    setupSecret: v.string(),
+    email: v.string(),
+    name: v.string(),
+    password: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const email = args.email.trim().toLowerCase();
+    if (
+      env.INITIAL_ADMIN_SETUP_SECRET.length < 32
+      || args.setupSecret !== env.INITIAL_ADMIN_SETUP_SECRET
+      || email !== env.INITIAL_ADMIN_EMAIL.trim().toLowerCase()
+      || !args.name.trim()
+    ) {
+      throw new Error("Initial administrator setup is not authorized.");
+    }
+    const admins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "admin")).collect();
+    const existingAdmin = admins.find((user) => user.email === email);
+    if (admins.length && (!existingAdmin || admins.length > 1)) throw new Error("An administrator already exists.");
+    const existingUsername = existingAdmin
+      ? await ctx.runQuery(components.authUsername.public.getUsername, { userId: existingAdmin._id })
+      : null;
+    if (existingUsername) throw new Error("Initial administrator setup has already been completed.");
+    if (!existingAdmin && await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", email)).unique()) {
+      throw new Error("The initial administrator email is already in use.");
+    }
+    const userId = existingAdmin?._id ?? await ctx.db.insert("users", {
+      name: args.name.trim(),
+      email,
+      role: "admin",
+      isActive: true,
+    });
+    const usernameResult = await ctx.runMutation(components.authUsername.public.setUsername, { userId, username: email });
+    if (!usernameResult.success) throw new Error("Could not provision the administrator email.");
+    const passwordResult = await ctx.runMutation(components.authPassword.public._internal_dangerous_setPassword, {
+      userId,
+      password: args.password,
+      minimumLength: 10,
+    });
+    if (!passwordResult.success) throw new Error("Choose a valid administrator password.");
+    if (existingAdmin) await ctx.db.patch(userId, { name: args.name.trim(), isActive: true });
+    return { created: true, email };
+  },
+});
+
+export const getSchoolSettings = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const settings = await ctx.db.query("schoolSettings").first();
+    if (!settings) return null;
+    const [logoUrl, signatureUrl] = await Promise.all([
+      settings.logoStorageId ? ctx.storage.getUrl(settings.logoStorageId) : null,
+      settings.principalSignatureStorageId ? ctx.storage.getUrl(settings.principalSignatureStorageId) : null,
+    ]);
+    return { ...settings, logoUrl, signatureUrl };
+  },
+});
+
+export const getAdminSetupData = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const [users, classes, subjects, sessions, students] = await Promise.all([
+      ctx.db.query("users").collect(),
+      ctx.db.query("classes").collect(),
+      ctx.db.query("subjects").collect(),
+      ctx.db.query("sessions").collect(),
+      ctx.db.query("students").collect(),
+    ]);
+    return {
+      users: users.filter((user) => user.role !== "parent").map(({ _id, name, email, role, teacherRoles, isActive }) => ({
+        id: _id, name, email, role, teacherRoles, isActive,
+      })),
+      classes,
+      subjects,
+      sessions,
+      students: students.map(({ _id, firstName, lastName, admissionNumber }) => ({ id: _id, name: `${firstName} ${lastName}`, admissionNumber })),
+    };
+  },
+});
+
+export const getScoreEntryOptions = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const [classes, subjects, sessions, terms, settings] = await Promise.all([
+      ctx.db.query("classes").collect(),
+      ctx.db.query("subjects").collect(),
+      ctx.db.query("sessions").collect(),
+      ctx.db.query("terms").collect(),
+      ctx.db.query("schoolSettings").first(),
+    ]);
+    return { classes, subjects, sessions, terms, settings };
+  },
+});
+
+export const getBroadsheetOptions = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await requireStaffRole(ctx, ["admin", "form_teacher", "subject_teacher"]);
+    const [allClasses, terms, sessions] = await Promise.all([
+      ctx.db.query("classes").collect(),
+      ctx.db.query("terms").collect(),
+      ctx.db.query("sessions").collect(),
+    ]);
+    if (hasStaffRole(user, "admin")) return { classes: allClasses, terms, sessions };
+    const classIds = new Set<string>();
+    if (hasStaffRole(user, "form_teacher")) {
+      for (const schoolClass of allClasses) if (schoolClass.formTeacherId === user._id) classIds.add(schoolClass._id);
+    }
+    if (hasStaffRole(user, "subject_teacher")) {
+      const assignments = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", user._id)).collect();
+      for (const assignment of assignments) classIds.add(assignment.classId);
+    }
+    return { classes: allClasses.filter((schoolClass) => classIds.has(schoolClass._id)), terms, sessions };
+  },
+});
 
 export const saveSchoolSettings = mutation({
   args: {
@@ -87,6 +209,12 @@ export const createClass = mutation({
     const [minimum, maximum] = levelRange[args.section];
     if (args.levelOrder < minimum || args.levelOrder > maximum) throw new Error("Class level order does not match its curriculum section.");
     if (args.section === "sss" && !args.sssTrack) throw new Error("Senior secondary classes need a specialization track.");
+    if (args.formTeacherId) {
+      const formTeacher = await ctx.db.get(args.formTeacherId);
+      if (!formTeacher || !formTeacher.isActive || !hasStaffRole(formTeacher, "form_teacher")) {
+        throw new Error("Choose an active form teacher.");
+      }
+    }
     const existing = await ctx.db.query("classes").withIndex("by_section_level", (q) => q.eq("section", args.section).eq("levelOrder", args.levelOrder)).collect();
     if (existing.some((schoolClass) => schoolClass.arm === args.arm)) throw new Error("That class and arm already exist.");
     return await ctx.db.insert("classes", args);
@@ -94,13 +222,37 @@ export const createClass = mutation({
 });
 
 export const createUser = mutation({
-  args: { name: v.string(), email: v.string(), role, isActive: v.boolean() },
+  args: { name: v.string(), email: v.string(), teacherRoles: v.array(teacherRole) },
   handler: async (ctx, args) => {
     await requireStaffRole(ctx, ["admin"]);
     const email = args.email.trim().toLowerCase();
+    const teacherRoles = [...new Set(args.teacherRoles)];
     if (!args.name.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("Enter a name and a valid email address.");
+    if (!teacherRoles.length) throw new Error("Select at least one teacher role.");
     if (await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", email)).unique()) throw new Error("A staff account with that email already exists.");
-    return await ctx.db.insert("users", { ...args, name: args.name.trim(), email });
+    const namePart = email.split("@")[0].replace(/[^a-z0-9._-]/gi, "").slice(0, 20) || "teacher";
+    const suffix = Array.from(crypto.getRandomValues(new Uint8Array(5)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const username = `${namePart}-${suffix}`;
+    const password = `T-${crypto.randomUUID()}-aA7!`;
+    const newTeacherId = await ctx.db.insert("users", {
+      name: args.name.trim(),
+      email,
+      role: teacherRoles.includes("subject_teacher") ? "subject_teacher" : "form_teacher",
+      teacherRoles,
+      isActive: true,
+    });
+    const usernameResult = await ctx.runMutation(components.authUsername.public.setUsername, {
+      userId: newTeacherId,
+      username,
+    });
+    if (!usernameResult.success) throw new Error("Could not provision a unique staff username.");
+    const passwordResult = await ctx.runMutation(components.authPassword.public._internal_dangerous_setPassword, {
+      userId: newTeacherId,
+      password,
+      minimumLength: 10,
+    });
+    if (!passwordResult.success) throw new Error("Could not create the initial staff password.");
+    return { userId: newTeacherId, username, password };
   },
 });
 
@@ -108,22 +260,35 @@ export const assignTeacher = mutation({
   args: {
     teacherId: v.id("users"),
     classId: v.id("classes"),
-    subjectId: v.id("subjects"),
+    subjectId: v.optional(v.id("subjects")),
     sessionId: v.id("sessions"),
   },
   handler: async (ctx, args) => {
     await requireStaffRole(ctx, ["admin"]);
-    const [teacher, schoolClass, subject, session] = await Promise.all([
-      ctx.db.get(args.teacherId), ctx.db.get(args.classId), ctx.db.get(args.subjectId), ctx.db.get(args.sessionId),
+    const [teacher, schoolClass, session] = await Promise.all([
+      ctx.db.get(args.teacherId), ctx.db.get(args.classId), ctx.db.get(args.sessionId),
     ]);
-    if (!teacher || teacher.role !== "subject_teacher" || !teacher.isActive) throw new Error("Choose an active subject teacher.");
-    if (!schoolClass || !subject || !session) throw new Error("Class, subject, or session not found.");
+    if (!teacher || !hasStaffRole(teacher, "subject_teacher") || !teacher.isActive) throw new Error("Choose an active subject teacher.");
+    if (!schoolClass || !session) throw new Error("Class or session not found.");
+    const isPrimaryClass = schoolClass.section === "pre_nursery"
+      || schoolClass.section === "nursery"
+      || schoolClass.section === "lower_basic"
+      || schoolClass.section === "middle_basic";
+    if (isPrimaryClass) {
+      if (schoolClass.formTeacherId !== args.teacherId || !hasStaffRole(teacher, "form_teacher")) {
+        throw new Error("Nursery and primary all-subject teaching is available to the assigned form teacher with a subject-teacher role.");
+      }
+      return { assignedAllSubjects: true };
+    }
+    if (!args.subjectId) throw new Error("Secondary teaching assignments must select a subject.");
+    const subject = await ctx.db.get(args.subjectId);
+    if (!subject) throw new Error("Subject not found.");
     if (schoolClass.section !== subject.section) throw new Error("Subject must match the class section.");
     const assignments = await ctx.db.query("teacherAssignments").withIndex("by_class_session", (q) => q.eq("classId", args.classId).eq("sessionId", args.sessionId)).collect();
     if (assignments.some((assignment) => assignment.teacherId === args.teacherId && assignment.subjectId === args.subjectId)) {
       throw new Error("That teacher assignment already exists.");
     }
-    return await ctx.db.insert("teacherAssignments", args);
+    return await ctx.db.insert("teacherAssignments", { ...args, subjectId: args.subjectId });
   },
 });
 

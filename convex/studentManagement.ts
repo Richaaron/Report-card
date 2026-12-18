@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
-import { createPinSalt, hashParentPin } from "./pin";
 import { requireStaffRole } from "./authUsers";
+import { generatePortalId, hashPortalId } from "./portalId";
 
 export const createStudent = mutation({
   args: {
@@ -12,46 +12,38 @@ export const createStudent = mutation({
     gender: v.union(v.literal("female"), v.literal("male")),
     currentClassId: v.id("classes"),
     sssTrack: v.optional(v.union(v.literal("science"), v.literal("humanities"), v.literal("business"))),
-    parentPin: v.string(),
   },
   handler: async (ctx, args) => {
     await requireStaffRole(ctx, ["admin"]);
     const admissionNumber = args.admissionNumber.trim();
     if (!admissionNumber || !args.firstName.trim() || !args.lastName.trim()) throw new Error("Admission number and student name are required.");
-    if (!/^\d{4,12}$/.test(args.parentPin)) throw new Error("Parent access PIN must contain 4–12 digits.");
     const existing = await ctx.db.query("students").withIndex("by_admission", (q) => q.eq("admissionNumber", admissionNumber)).unique();
     if (existing) throw new Error("That admission number is already in use.");
     const schoolClass = await ctx.db.get(args.currentClassId);
     if (!schoolClass) throw new Error("Class not found.");
     if (schoolClass.section === "sss" && !args.sssTrack) throw new Error("Senior secondary students need a specialization track.");
     if (schoolClass.section !== "sss" && args.sssTrack) throw new Error("Specialization tracks are only used in senior secondary.");
-    const salt = createPinSalt();
-    const parentAccessPinHash = await hashParentPin(args.parentPin, salt);
-    const { parentPin, ...studentFields } = args;
-    return await ctx.db.insert("students", {
-      ...studentFields,
+    const portalId = generatePortalId();
+    const studentId = await ctx.db.insert("students", {
+      ...args,
       admissionNumber,
       firstName: args.firstName.trim(),
       lastName: args.lastName.trim(),
-      parentAccessPinSalt: salt,
-      parentAccessPinHash,
+      portalIdHash: await hashPortalId(portalId),
       status: "active",
     });
+    return { studentId, portalId };
   },
 });
 
-export const resetParentPin = mutation({
-  args: { studentId: v.id("students"), parentPin: v.string() },
-  handler: async (ctx, { studentId, parentPin }) => {
+export const resetStudentPortalId = mutation({
+  args: { studentId: v.id("students") },
+  handler: async (ctx, { studentId }) => {
     await requireStaffRole(ctx, ["admin"]);
-    if (!/^\d{4,12}$/.test(parentPin)) throw new Error("Parent access PIN must contain 4–12 digits.");
     const student = await ctx.db.get(studentId);
     if (!student) throw new Error("Student not found.");
-    const salt = createPinSalt();
-    await ctx.db.patch(studentId, {
-      parentAccessPinSalt: salt,
-      parentAccessPinHash: await hashParentPin(parentPin, salt),
-    });
-    return { updated: true };
+    const portalId = generatePortalId();
+    await ctx.db.patch(studentId, { portalIdHash: await hashPortalId(portalId) });
+    return { portalId };
   },
 });

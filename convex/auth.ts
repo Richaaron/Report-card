@@ -1,5 +1,5 @@
 import { setupConvexAuth } from "@convex-dev/auth/server";
-import { setupGoogle } from "@convex-dev/auth/methods/google/server";
+import { setupUsernamePassword } from "@convex-dev/auth/methods/username-password/server";
 import { components, internal } from "./_generated/api";
 
 const core = setupConvexAuth({
@@ -9,12 +9,12 @@ const core = setupConvexAuth({
 
 export const { signOut, refreshSession, isAuthenticated } = core;
 
-const google = setupGoogle(core, {
-  component: components.authGoogle,
-  allowedRedirectOrigins: ["http://localhost:5173"],
+const usernamePassword = setupUsernamePassword(core, {
+  component: components.authPassword,
+  usernameComponent: components.authUsername,
 }).attachUserCallbacks({
-  createUser: internal.authUsers.createUserGoogle,
-  onSignIn: internal.authUsers.validateGoogleSignIn,
+  createUser: internal.authUsers.rejectSelfSignup,
+  onSignIn: internal.authUsers.validatePasswordSignIn,
 });
 
-export const { startSignInWithGoogle, completeSignInWithGoogle } = google;
+export const signInWithEmailAndPassword = usernamePassword.signInWithUsernamePassword;

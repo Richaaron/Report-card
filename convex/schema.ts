@@ -59,6 +59,7 @@ export default defineSchema({
     name: v.string(),
     email: v.string(),
     role: v.union(v.literal("admin"), v.literal("subject_teacher"), v.literal("form_teacher"), v.literal("parent")),
+    teacherRoles: v.optional(v.array(v.union(v.literal("form_teacher"), v.literal("subject_teacher")))),
     isActive: v.boolean(),
   }).index("by_email", ["email"]).index("by_role", ["role"]),
   teacherAssignments: defineTable({
@@ -76,10 +77,11 @@ export default defineSchema({
     passportStorageId: v.optional(v.id("_storage")),
     currentClassId: v.id("classes"),
     sssTrack: v.optional(track),
-    parentAccessPinSalt: v.string(),
-    parentAccessPinHash: v.string(),
+    parentAccessPinSalt: v.optional(v.string()),
+    parentAccessPinHash: v.optional(v.string()),
+    portalIdHash: v.optional(v.string()),
     status: v.union(v.literal("active"), v.literal("withdrawn"), v.literal("graduated")),
-  }).index("by_admission", ["admissionNumber"]).index("by_class", ["currentClassId"]).index("by_status_class", ["status", "currentClassId"]),
+  }).index("by_admission", ["admissionNumber"]).index("by_portal_id_hash", ["portalIdHash"]).index("by_class", ["currentClassId"]).index("by_status_class", ["status", "currentClassId"]),
   subjects: defineTable({
     name: v.string(),
     code: v.string(),

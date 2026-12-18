@@ -5,7 +5,8 @@
 import type { ApiFromModules, FilterApi, FunctionReference } from "convex/server";
 import { anyApi, componentsGeneric } from "convex/server";
 import type { ComponentApi as AuthComponentApi } from "@convex-dev/auth/_generated/component.js";
-import type { ComponentApi as GoogleComponentApi } from "@convex-dev/auth/components/google/_generated/component.js";
+import type { ComponentApi as PasswordComponentApi } from "@convex-dev/auth/components/password/_generated/component.js";
+import type { ComponentApi as UsernameComponentApi } from "@convex-dev/auth/components/username/_generated/component.js";
 import type * as auth from "../auth.js";
 import type * as authUsers from "../authUsers.js";
 import type * as parentPortal from "../parentPortal.js";
@@ -30,5 +31,6 @@ export const api: FilterApi<FullApi, FunctionReference<any, "public">> = anyApi 
 export const internal: FilterApi<FullApi, FunctionReference<any, "internal">> = anyApi as any;
 export const components = componentsGeneric() as unknown as {
   auth: AuthComponentApi<"auth">;
-  authGoogle: GoogleComponentApi<"authGoogle">;
+  authPassword: PasswordComponentApi<"authPassword">;
+  authUsername: UsernameComponentApi<"authUsername">;
 };

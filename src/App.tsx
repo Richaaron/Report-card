@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { getCoreRowModel, useReactTable } from "@tanstack/react-table";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
-import { useSignInWithGoogle, useOauth } from "@convex-dev/auth/methods/google/react";
+import { useSignInWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
 import {
   ArrowDownToLine, ArrowRight, Bell, BookOpenCheck, Check, ChevronDown, ChevronLeft,
   ChevronRight, CircleHelp, ClipboardCheck, ClipboardList, FileSpreadsheet, FileText,
@@ -11,19 +11,37 @@ import {
 } from "lucide-react";
 import { navItems, students as initialStudents, subjects, type Student } from "./data";
 import { api } from "../convex/_generated/api";
+import type { Id } from "../convex/_generated/dataModel";
 
 const iconMap = { LayoutDashboard, UsersRound, ClipboardList, Table2, FileText, Settings2 };
-const roleOptions = ["Administrator", "Subject teacher", "Form teacher", "Parent portal"];
 const demoScores = [
   [17, 18, 53], [16, 15, 44], [19, 20, 58], [14, 14, 40], [18, 17, 49],
 ];
 const basicGrade = (total: number) => total >= 80 ? "A" : total >= 70 ? "B" : total >= 60 ? "C" : total >= 50 ? "D" : total >= 40 ? "E" : "F";
 const gradeRemark = (total: number) => total >= 80 ? "Excellent" : total >= 70 ? "Very Good" : total >= 60 ? "Good" : total >= 50 ? "Pass" : "Needs support";
 
-function Shell({ children }: { children: ReactNode }) {
+type CurrentUser = {
+  id: Id<"users">;
+  name: string;
+  email: string;
+  role: "admin" | "subject_teacher" | "form_teacher" | "parent";
+  teacherRoles?: ("form_teacher" | "subject_teacher")[];
+  isActive: boolean;
+};
+
+function Shell({ children, user }: { children: ReactNode; user: CurrentUser | null }) {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [role, setRole] = useState(roleOptions[0]);
+  const isAdmin = user?.role === "admin";
+  const visibleNav = navItems.filter((item) => item.to !== "/settings" || isAdmin)
+    .filter((item) => item.to !== "/score-entry" || isAdmin)
+    .filter((item) => item.to !== "/students" || isAdmin)
+    .filter((item) => item.to !== "/reports" || isAdmin);
+  const isFormTeacher = user?.teacherRoles?.includes("form_teacher") || user?.role === "form_teacher";
+  const isSubjectTeacher = user?.teacherRoles?.includes("subject_teacher") || user?.role === "subject_teacher";
+  const roleLabel = isAdmin ? "Administrator"
+    : isFormTeacher && isSubjectTeacher ? "Form & subject teacher"
+      : isFormTeacher ? "Form teacher" : isSubjectTeacher ? "Subject teacher" : "Preview";
   return (
     <div className="app-shell">
       {sidebarOpen && <button className="mobile-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close navigation" />}
@@ -40,7 +58,7 @@ function Shell({ children }: { children: ReactNode }) {
         </div>
         <div className="nav-caption">WORKSPACE</div>
         <nav className="navigation">
-          {navItems.map((item) => {
+          {visibleNav.map((item) => {
             const Icon = iconMap[item.icon as keyof typeof iconMap];
             const active = location.pathname === item.to || (item.to === "/dashboard" && location.pathname === "/");
             return <Link key={item.to} to={item.to} className={`nav-link ${active ? "active" : ""}`} onClick={() => setSidebarOpen(false)}>
@@ -50,12 +68,12 @@ function Shell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="nav-caption second-caption">SYSTEM</div>
-        <Link className="nav-link" to="/settings"><CircleHelp size={18} /><span>Help & support</span></Link>
+        {isAdmin && <Link className="nav-link" to="/settings"><CircleHelp size={18} /><span>Help & support</span></Link>}
         <div className="sidebar-bottom">
-          <div className="plan-card"><div className="plan-icon"><Sparkles size={16} /></div><strong>Ready for a new term?</strong><p>Set up your session and get your school ready.</p><Link to="/settings">Complete setup <ArrowRight size={14} /></Link></div>
+          {isAdmin && <div className="plan-card"><div className="plan-icon"><Sparkles size={16} /></div><strong>Ready for a new term?</strong><p>Set up your session and get your school ready.</p><Link to="/settings">Complete setup <ArrowRight size={14} /></Link></div>}
           <button className="profile-button">
             <div className="profile-avatar">AO</div>
-            <span className="profile-info"><strong>Amara Okonkwo</strong><small>{role}</small></span>
+            <span className="profile-info"><strong>{user?.name ?? "School staff"}</strong><small>{roleLabel}</small></span>
             <MoreHorizontal size={19} />
           </button>
         </div>
@@ -64,13 +82,10 @@ function Shell({ children }: { children: ReactNode }) {
         <header className="topbar">
           <div className="breadcrumbs">
             <button className="icon-btn mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={19} /></button>
-            <span>Workspace</span><ChevronRight size={14} /><strong>{navItems.find((item) => item.to === location.pathname)?.title ?? "Overview"}</strong>
+            <span>Workspace</span><ChevronRight size={14} />            <strong>{visibleNav.find((item) => item.to === location.pathname)?.title ?? "Overview"}</strong>
           </div>
           <div className="top-actions">
-            <span className="preview-tag">SAMPLE DATA</span>
-            <label className="role-picker"><ShieldCheck size={15} /><select value={role} onChange={(event) => setRole(event.target.value)} aria-label="Preview role">
-              {roleOptions.map((option) => <option key={option}>{option}</option>)}
-            </select><ChevronDown size={13} /></label>
+            <span className="preview-tag">{roleLabel.toUpperCase()}</span>
             <button className="icon-btn notification-btn" aria-label="Notifications"><Bell size={18} /><i /></button>
             <div className="top-avatar">AO</div>
           </div>
@@ -211,91 +226,174 @@ function StudentsPage({ rows, setRows }: { rows: Student[]; setRows: (rows: Stud
   </>;
 }
 
-type ScoreRow = { id: string; name: string; admission: string; scores: [number, number, number] };
-function ScoreEntry() {
-  const [selectedSubject, setSelectedSubject] = useState(subjects[0]);
-  const [submitted, setSubmitted] = useState(false);
-  const [scores, setScores] = useState<ScoreRow[]>(initialStudents.slice(0, 5).map((student, index) => ({
-    id: student.id, name: `${student.firstName} ${student.lastName}`, admission: student.admissionNumber, scores: demoScores[index] as [number, number, number],
-  })));
-  const totals = scores.map((row) => row.scores.reduce((sum, value) => sum + value, 0));
-  const stats = totals.length ? { highest: Math.max(...totals), lowest: Math.min(...totals), average: Math.round(totals.reduce((sum, value) => sum + value, 0) / totals.length) } : { highest: 0, lowest: 0, average: 0 };
-  const positions = useMemo(() => {
-    const ordered = totals.map((total, index) => ({ total, index })).sort((a, b) => b.total - a.total);
-    const ranks = Array(scores.length).fill(0) as number[];
-    let position = 0;
-    ordered.forEach((entry, index) => {
-      if (ordered[index - 1]?.total !== entry.total) position = index + 1;
-      ranks[entry.index] = position;
-    });
-    return ranks;
-  }, [totals, scores.length]);
-  function changeScore(index: number, part: number, value: string) {
-    const maximum = part === 2 ? 60 : 20;
-    const number = value === "" ? 0 : Number(value);
-    if (!Number.isFinite(number) || number < 0 || number > maximum) return;
-    setScores((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, scores: row.scores.map((score, scoreIndex) => scoreIndex === part ? number : score) as [number, number, number] } : row));
-  }
-  async function downloadScoreTemplate() {
-    const XLSX = await import("@e965/xlsx");
-    const sheet = XLSX.utils.aoa_to_sheet([["Admission Number", "Student Name", "CA1 (20)", "CA2 (20)", "Exam (60)"], ...scores.map((row) => [row.admission, row.name, ...row.scores])]);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, sheet, "Scores");
-    XLSX.writeFile(workbook, "primary-5a-score-template.xlsx");
-  }
-  function uploadScores(file?: File) {
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      try {
-        const XLSX = await import("@e965/xlsx");
-        const workbook = XLSX.read(reader.result, { type: "array" });
-        const rows = XLSX.utils.sheet_to_json<Record<string, string | number>>(workbook.Sheets[workbook.SheetNames[0]]);
-        setScores((current) => current.map((student) => {
-          const entry = rows.find((row) => String(row["Admission Number"] ?? "").trim() === student.admission);
-          if (!entry) return student;
-          const values = [entry["CA1 (20)"], entry["CA2 (20)"], entry["Exam (60)"]].map(Number);
-          if (values.some((value, index) => !Number.isFinite(value) || value < 0 || value > (index === 2 ? 60 : 20))) throw new Error(`Invalid score for ${student.admission}.`);
-          return { ...student, scores: values as [number, number, number] };
-        }));
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : "The score workbook could not be read.");
-      }
-    };
-    reader.readAsArrayBuffer(file);
+function ConnectedStudentsPage() {
+  const data = useQuery(api.setup.getAdminSetupData);
+  const createStudent = useMutation(api.studentManagement.createStudent);
+  const [admissionNumber, setAdmissionNumber] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
+  const [gender, setGender] = useState<"female" | "male">("female");
+  const [classId, setClassId] = useState("");
+  const [portalId, setPortalId] = useState("");
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!classId) return;
+    setPending(true);
+    setPortalId("");
+    setMessage("");
+    try {
+      const schoolClass = data?.classes.find((item) => item._id === classId);
+      const result = await createStudent({
+        admissionNumber,
+        firstName,
+        lastName,
+        gender,
+        currentClassId: classId as Id<"classes">,
+        sssTrack: schoolClass?.section === "sss" ? schoolClass.sssTrack : undefined,
+      });
+      setPortalId(result.portalId);
+      setMessage("Student added. Copy the portal ID now; the raw ID is never stored or shown again.");
+      setAdmissionNumber("");
+      setFirstName("");
+      setLastName("");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not add student.");
+    } finally {
+      setPending(false);
+    }
   }
   return <>
-    <PageHeading eyebrow="ASSESSMENT" title="Score entry" description="Enter continuous assessment and examination scores for your class." action={<button className="btn btn-secondary" onClick={downloadScoreTemplate}><ArrowDownToLine size={15} /> Download template</button>} />
-    <div className="score-selectors">
-      <div className="selector-group"><label>Class</label><button className="select-control">Primary 5 A <ChevronDown size={14} /></button></div>
-      <div className="selector-group"><label>Session & term</label><button className="select-control">2025/2026 · 2nd Term <ChevronDown size={14} /></button></div>
-      <div className="selector-group"><label>Subject</label><select className="select-control" value={selectedSubject} onChange={(event) => setSelectedSubject(event.target.value)}>{subjects.map((subject) => <option key={subject}>{subject}</option>)}</select></div>
-      <div className="selector-spacer" /><label className="btn btn-secondary file-label upload-score"><Upload size={15} /> Upload scores<input type="file" accept=".xlsx,.xls,.csv" onChange={(event) => uploadScores(event.target.files?.[0])} /></label>
-    </div>
-    <div className="score-context"><div><div className="subject-icon"><BookOpenCheck size={18} /></div><div><strong>{selectedSubject}</strong><span>Primary 5 A <i className="dot" /> 5 students registered</span></div></div><span className={`pill ${submitted ? "pill-green" : "pill-gray"}`}><i />{submitted ? "Submitted for approval" : "Draft"}</span></div>
-    <section className="panel score-panel">
-      <div className="score-table-wrap"><table className="data-table score-table"><thead><tr><th>STUDENT</th><th>CA 1 <small>/ 20</small></th><th>CA 2 <small>/ 20</small></th><th>EXAM <small>/ 60</small></th><th>TOTAL <small>/ 100</small></th><th>GRADE</th><th>POSITION</th><th>CLASS AVG.</th><th>REMARK</th></tr></thead><tbody>
-        {scores.map((row, index) => {
-          const total = row.scores.reduce((sum, score) => sum + score, 0);
-          return <tr key={row.id}><td><div className="person-cell"><div className={`person-avatar avatar-${index}`}>{row.name.split(" ").map((word) => word[0]).join("")}</div><div><strong>{row.name}</strong><small>{row.admission}</small></div></div></td>
-            {row.scores.map((score, part) => <td key={part}><input className="score-input" type="number" min="0" max={part === 2 ? 60 : 20} value={score || ""} disabled={submitted} onChange={(event) => changeScore(index, part, event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); const inputs = Array.from(document.querySelectorAll<HTMLInputElement>(".score-input")); inputs[inputs.indexOf(event.currentTarget) + 1]?.focus(); } }} /></td>)}
-            <td><strong>{total}</strong></td><td><span className="grade-chip">{basicGrade(total)}</span></td><td>{positions[index]}{positions[index] === 1 ? "st" : positions[index] === 2 ? "nd" : "th"}</td><td>{stats.average}</td><td className="remark-cell">{gradeRemark(total)}</td>
-          </tr>;
-        })}
-      </tbody></table></div>
-      <div className="score-summary"><span><strong>{scores.length}</strong> students <i className="dot" /> Highest: <strong>{stats.highest}</strong> <i className="dot" /> Lowest: <strong>{stats.lowest}</strong> <i className="dot" /> Class avg: <strong>{stats.average}</strong></span><span className="keyboard-hint">Tip: press <kbd>Tab</kbd> or <kbd>Enter</kbd> to move between scores</span></div>
-    </section>
-    <div className="score-footer"><div className="save-state"><Check size={15} /><span>All changes saved locally</span></div><button className={`btn ${submitted ? "btn-secondary" : "btn-primary"}`} onClick={() => setSubmitted(true)} disabled={submitted}><ClipboardCheck size={16} />{submitted ? "Submitted" : "Submit for approval"}{!submitted && <ArrowRight size={15} />}</button></div>
+    <PageHeading eyebrow="PEOPLE" title="Students" description="Create student records and issue secure student portal IDs." />
+    <section className="panel settings-panel"><h2>Add student</h2><form className="settings-form" onSubmit={submit}>
+      <label>Admission number<input required value={admissionNumber} onChange={(event) => setAdmissionNumber(event.target.value)} /></label>
+      <label>First name<input required value={firstName} onChange={(event) => setFirstName(event.target.value)} /></label>
+      <label>Last name<input required value={lastName} onChange={(event) => setLastName(event.target.value)} /></label>
+      <label>Gender<select value={gender} onChange={(event) => setGender(event.target.value as typeof gender)}><option value="female">Female</option><option value="male">Male</option></select></label>
+      <label>Class<select required value={classId} onChange={(event) => setClassId(event.target.value)}><option value="">Select class</option>{data?.classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.name} {schoolClass.arm}</option>)}</select></label>
+      <button className="btn btn-primary" disabled={pending || !data?.classes.length}>{pending ? "Creating…" : "Create student"}</button>
+    </form>{portalId && <div className="settings-callout" role="status"><ShieldCheck size={17} /><span>Student portal ID: <strong>{portalId}</strong></span></div>}{message && <p role="status">{message}</p>}</section>
+    {data && <section className="panel table-panel"><div className="panel-heading"><h2>Student records</h2></div><div className="table-scroll"><table className="data-table"><thead><tr><th>STUDENT</th><th>ADMISSION NO.</th></tr></thead><tbody>{data.students.map((student) => <tr key={student.id}><td>{student.name}</td><td>{student.admissionNumber}</td></tr>)}</tbody></table></div></section>}
   </>;
 }
 
-function Broadsheet() {
+type EditableScoreRow = {
+  id: Id<"students">;
+  name: string;
+  admissionNumber: string;
+  ca1: number;
+  ca2: number;
+  exam: number;
+  milestone?: "Emerging" | "Developing" | "Achieved";
+  status: "draft" | "submitted" | "approved";
+};
+
+function ConnectedScoreEntry() {
+  const options = useQuery(api.setup.getScoreEntryOptions, {});
+  const saveScore = useMutation(api.results.saveScore);
+  const saveMilestone = useMutation(api.results.saveMilestone);
+  const submitResults = useMutation(api.results.submitSubjectResults);
+  const [classId, setClassId] = useState("");
+  const [termId, setTermId] = useState("");
+  const [subjectId, setSubjectId] = useState("");
+  const [rows, setRows] = useState<EditableScoreRow[]>([]);
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  const classOptions = options?.classes ?? [];
+  const selectedClass = classOptions.find((item) => item._id === classId);
+  const terms = options?.terms ?? [];
+  const selectedTerm = terms.find((item) => item._id === termId);
+  const availableSubjects = options?.subjects.filter((item) => item.section === selectedClass?.section) ?? [];
+  const selectedSubject = availableSubjects.find((item) => item._id === subjectId);
+  const entry = useQuery(api.results.getScoreEntryRows, classId && termId && subjectId
+    ? { classId: classId as Id<"classes">, termId: termId as Id<"terms">, subjectId: subjectId as Id<"subjects"> }
+    : "skip");
+  const earlyYears = selectedClass?.section === "pre_nursery" || selectedClass?.section === "nursery";
+
+  useEffect(() => {
+    if (!options) return;
+    if (!classId && options.classes[0]) setClassId(options.classes[0]._id);
+    if (!termId && options.terms.find((term) => term.isCurrent)) setTermId(options.terms.find((term) => term.isCurrent)!._id);
+    else if (!termId && options.terms[0]) setTermId(options.terms[0]._id);
+  }, [options, classId, termId]);
+  useEffect(() => {
+    if (availableSubjects.length && !availableSubjects.some((subject) => subject._id === subjectId)) setSubjectId(availableSubjects[0]._id);
+  }, [availableSubjects, subjectId]);
+  useEffect(() => {
+    if (entry) setRows(entry.students);
+    else setRows([]);
+  }, [entry]);
+
+  function updateRow(index: number, patch: Partial<EditableScoreRow>) {
+    setRows((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, ...patch } : row));
+  }
+  async function saveAll(submit: boolean) {
+    if (!selectedClass || !selectedTerm || !selectedSubject) return;
+    setPending(true);
+    setMessage("");
+    try {
+      for (const row of rows) {
+        if (row.status !== "draft") continue;
+        if (earlyYears) {
+          await saveMilestone({
+            studentId: row.id,
+            classId: selectedClass._id,
+            subjectId: selectedSubject._id,
+            termId: selectedTerm._id,
+            sessionId: selectedTerm.sessionId,
+            eccdeMilestone: row.milestone ?? "Emerging",
+          });
+        } else {
+          await saveScore({
+            studentId: row.id,
+            classId: selectedClass._id,
+            subjectId: selectedSubject._id,
+            termId: selectedTerm._id,
+            sessionId: selectedTerm.sessionId,
+            ca1: row.ca1,
+            ca2: row.ca2,
+            exam: row.exam,
+          });
+        }
+      }
+      if (submit) await submitResults({ classId: selectedClass._id, subjectId: selectedSubject._id, termId: selectedTerm._id });
+      setMessage(submit ? "Subject results submitted for approval." : "Draft scores saved.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save scores.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <>
+    <PageHeading eyebrow="ASSESSMENT" title="Score entry" description="Enter scores across all registered class subjects." />
+    <div className="score-selectors">
+      <div className="selector-group"><label>Class</label><select className="select-control" value={classId} onChange={(event) => { setClassId(event.target.value); setSubjectId(""); }}><option value="">Select class</option>{classOptions.map((item) => <option key={item._id} value={item._id}>{item.name} {item.arm}</option>)}</select></div>
+      <div className="selector-group"><label>Session & term</label><select className="select-control" value={termId} onChange={(event) => setTermId(event.target.value)}><option value="">Select term</option>{terms.map((item) => <option key={item._id} value={item._id}>{options?.sessions.find((session) => session._id === item.sessionId)?.name} · {item.name}</option>)}</select></div>
+      <div className="selector-group"><label>Subject</label><select className="select-control" value={subjectId} onChange={(event) => setSubjectId(event.target.value)}><option value="">Select subject</option>{availableSubjects.map((item) => <option key={item._id} value={item._id}>{item.name}</option>)}</select></div>
+    </div>
+    {selectedSubject && <div className="score-context"><div><div className="subject-icon"><BookOpenCheck size={18} /></div><div><strong>{selectedSubject.name}</strong><span>{selectedClass?.name} {selectedClass?.arm} · {rows.length} registered students</span></div></div><span className="pill pill-gray"><i />{selectedTerm?.isPublished ? "Published" : "Draft"}</span></div>}
+    {entry && rows.length === 0 && <section className="panel"><p>No students are registered for this subject in this class and session.</p></section>}
+    {rows.length > 0 && <section className="panel score-panel"><div className="score-table-wrap"><table className="data-table score-table"><thead><tr><th>STUDENT</th>{earlyYears ? <th>LEARNING MILESTONE</th> : <><th>CA 1 <small>/ {options?.settings?.ca1Max ?? 20}</small></th><th>CA 2 <small>/ {options?.settings?.ca2Max ?? 20}</small></th><th>EXAM <small>/ {options?.settings?.examMax ?? 60}</small></th><th>TOTAL</th></>}<th>STATUS</th></tr></thead><tbody>
+      {rows.map((row, index) => <tr key={row.id}><td><div className="person-cell"><div className={`person-avatar avatar-${index % 5}`}>{row.name.split(" ").map((word) => word[0]).join("")}</div><div><strong>{row.name}</strong><small>{row.admissionNumber}</small></div></div></td>
+        {earlyYears ? <td><select className="select-control" disabled={selectedTerm?.isPublished || row.status !== "draft"} value={row.milestone ?? "Emerging"} onChange={(event) => updateRow(index, { milestone: event.target.value as EditableScoreRow["milestone"] })}><option>Emerging</option><option>Developing</option><option>Achieved</option></select></td> : <>
+          {(["ca1", "ca2", "exam"] as const).map((field) => <td key={field}><input className="score-input" type="number" min="0" max={field === "ca1" ? options?.settings?.ca1Max ?? 20 : field === "ca2" ? options?.settings?.ca2Max ?? 20 : options?.settings?.examMax ?? 60} value={row[field] || ""} disabled={selectedTerm?.isPublished || row.status !== "draft"} onChange={(event) => updateRow(index, { [field]: Number(event.target.value) })} /></td>)}
+          <td><strong>{row.ca1 + row.ca2 + row.exam}</strong></td>
+        </>}
+        <td>{row.status}</td></tr>)}
+      </tbody></table></div></section>}
+    <div className="score-footer"><span role="status">{message}</span><div><button className="btn btn-secondary" onClick={() => void saveAll(false)} disabled={pending || !rows.length || selectedTerm?.isPublished}>{pending ? "Saving…" : "Save draft"}</button><button className="btn btn-primary" onClick={() => void saveAll(true)} disabled={pending || !rows.length || selectedTerm?.isPublished}><ClipboardCheck size={16} />Submit subject results</button></div></div>
+  </>;
+}
+
+function Broadsheet({ isAdmin }: { isAdmin: boolean }) {
   const rows = initialStudents.slice(0, 5).map((student, studentIndex) => {
     const marks = subjects.slice(0, 6).map((_, index) => (demoScores[studentIndex][index % 3] + (index * 4)) % 100);
     return { student, marks, average: Math.round(marks.reduce((sum, value) => sum + value, 0) / marks.length) };
   }).sort((a, b) => b.average - a.average);
   return <>
-    <PageHeading eyebrow="CLASSROOM" title="Class broadsheet" description="A complete view of student performance across all registered subjects." action={<button className="btn btn-secondary" onClick={() => window.print()}><Printer size={15} /> Print broadsheet</button>} />
+    <PageHeading eyebrow="CLASSROOM" title="Class broadsheet" description="A complete view of student performance across all registered subjects." action={isAdmin ? <button className="btn btn-secondary" onClick={() => window.print()}><Printer size={15} /> Print broadsheet</button> : undefined} />
     <div className="score-selectors"><div className="selector-group"><label>Class</label><button className="select-control">Primary 5 A <ChevronDown size={14} /></button></div><div className="selector-group"><label>Term</label><button className="select-control">2025/2026 · 2nd Term <ChevronDown size={14} /></button></div><div className="broadsheet-summary"><span>CLASS AVERAGE</span><strong>78.4%</strong></div></div>
     <section className="panel broadsheet-panel">
       <div className="table-scroll"><table className="data-table broadsheet-table"><thead><tr><th className="sticky-student"># / STUDENT</th>{subjects.slice(0, 6).map((subject) => <th key={subject}>{subject}</th>)}<th>AVERAGE</th><th>POSITION</th></tr></thead><tbody>
@@ -307,16 +405,85 @@ function Broadsheet() {
   </>;
 }
 
+function ConnectedBroadsheet({ isAdmin }: { isAdmin: boolean }) {
+  const options = useQuery(api.setup.getBroadsheetOptions, {});
+  const [classId, setClassId] = useState("");
+  const [termId, setTermId] = useState("");
+  const data = useQuery(api.results.classBroadsheet, classId && termId
+    ? { classId: classId as Id<"classes">, termId: termId as Id<"terms"> }
+    : "skip");
+  useEffect(() => {
+    if (!options) return;
+    if (!classId && options.classes[0]) setClassId(options.classes[0]._id);
+    if (!termId && options.terms.find((term) => term.isCurrent)) setTermId(options.terms.find((term) => term.isCurrent)!._id);
+    else if (!termId && options.terms[0]) setTermId(options.terms[0]._id);
+  }, [options, classId, termId]);
+  const schoolClass = options?.classes.find((item) => item._id === classId);
+  const term = options?.terms.find((item) => item._id === termId);
+  const subjectsInView = data?.subjects ?? [];
+  const studentsInView = data?.students ?? [];
+  const totals = studentsInView.map((student) => {
+    const values = student.scores.flatMap((score) => score.total === undefined ? [] : [score.total]);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+  });
+  const overallAverage = totals.length ? Math.round(totals.reduce((sum, value) => sum + value, 0) / totals.length) : 0;
+  return <>
+    <PageHeading eyebrow="CLASSROOM" title="Class broadsheet" description="Read-only view of class results and published report summaries." action={isAdmin ? <button className="btn btn-secondary" onClick={() => window.print()}><Printer size={15} /> Print broadsheet</button> : undefined} />
+    <div className="score-selectors"><div className="selector-group"><label>Class</label><select className="select-control" value={classId} onChange={(event) => setClassId(event.target.value)}><option value="">Select class</option>{options?.classes.map((item) => <option key={item._id} value={item._id}>{item.name} {item.arm}</option>)}</select></div><div className="selector-group"><label>Term</label><select className="select-control" value={termId} onChange={(event) => setTermId(event.target.value)}><option value="">Select term</option>{options?.terms.map((item) => <option key={item._id} value={item._id}>{options.sessions.find((session) => session._id === item.sessionId)?.name} · {item.name}</option>)}</select></div><div className="broadsheet-summary"><span>CLASS AVERAGE</span><strong>{overallAverage}%</strong></div></div>
+    {!schoolClass || !term ? <section className="panel"><p>Select a class and term to view results.</p></section> : data && <section className="panel broadsheet-panel">
+      {studentsInView.length ? <div className="table-scroll"><table className="data-table broadsheet-table"><thead><tr><th className="sticky-student"># / STUDENT</th>{subjectsInView.map((subject) => <th key={subject._id}>{subject.name}</th>)}<th>AVERAGE</th></tr></thead><tbody>
+        {studentsInView.map((student, index) => {
+          const studentTotals = subjectsInView.flatMap((subject) => {
+            const score = student.scores.find((item) => item.subjectId === subject._id);
+            return score?.total === undefined ? [] : [score.total];
+          });
+          const average = studentTotals.length ? Math.round(studentTotals.reduce((sum, value) => sum + value, 0) / studentTotals.length) : 0;
+          return <tr key={student._id}><td className="sticky-student"><span className="rank-num">{index + 1}</span><strong>{student.firstName} {student.lastName}</strong></td>{subjectsInView.map((subject) => {
+            const score = student.scores.find((item) => item.subjectId === subject._id);
+            return <td key={subject._id}>{score?.total ?? score?.eccdeMilestone ?? "—"}</td>;
+          })}<td><strong>{average || "—"}</strong></td></tr>;
+        })}
+      </tbody></table></div> : <p>No registered students or results found for this class and term.</p>}
+    </section>}
+  </>;
+}
+
 function TraitGroup({ title, labels }: { title: string; labels: string[] }) {
   return <div className="trait-group"><strong>{title}</strong><div className="trait-list">{labels.slice(0, 4).map((label, index) => <div key={label}><span>{label}</span><span className="rating-dots">{Array.from({ length: 5 }, (_, dot) => <i key={dot} className={dot < (index % 2 ? 4 : 5) ? "filled" : ""} />)}</span></div>)}</div></div>;
 }
 
-function ReportCards() {
+function ReportCards({ isAdmin }: { isAdmin: boolean }) {
   const [selected, setSelected] = useState(initialStudents[0]);
   return <>
-    <PageHeading eyebrow="PUBLISHED RESULTS" title="Report cards" description="Review student performance and print term report cards." action={<button className="btn btn-primary" onClick={() => window.print()}><Printer size={15} /> Print report card</button>} />
+    <PageHeading eyebrow="PUBLISHED RESULTS" title="Report cards" description="Review student performance and print term report cards." action={isAdmin ? <button className="btn btn-primary" onClick={() => window.print()}><Printer size={15} /> Print report card</button> : undefined} />
     <div className="report-toolbar"><div className="selector-group"><label>Student</label><select className="select-control" value={selected.id} onChange={(event) => setSelected(initialStudents.find((item) => item.id === event.target.value) ?? initialStudents[0])}>{initialStudents.map((student) => <option key={student.id} value={student.id}>{student.firstName} {student.lastName} · {student.admissionNumber}</option>)}</select></div><div className="selector-group"><label>Published term</label><button className="select-control">2025/2026 · 2nd Term <ChevronDown size={14} /></button></div><span className="pill pill-green"><i /> Published</span></div>
     <div className="report-print-area"><ReportCard student={selected} /></div>
+  </>;
+}
+
+function ConnectedReportCards() {
+  const options = useQuery(api.results.getAdminReportOptions, {});
+  const [studentId, setStudentId] = useState("");
+  const [termId, setTermId] = useState("");
+  const report = useQuery(api.results.getAdminReportCard, studentId && termId
+    ? { studentId: studentId as Id<"students">, termId: termId as Id<"terms"> }
+    : "skip");
+  useEffect(() => {
+    if (!options) return;
+    if (!studentId && options.students[0]) setStudentId(options.students[0].id);
+    if (!termId && options.terms[0]) setTermId(options.terms[0]._id);
+  }, [options, studentId, termId]);
+  return <>
+    <PageHeading eyebrow="PUBLISHED RESULTS" title="Report cards" description="Review and print published student term reports." action={<button className="btn btn-primary" onClick={() => window.print()} disabled={!report}><Printer size={15} /> Print report card</button>} />
+    <div className="report-toolbar"><div className="selector-group"><label>Student</label><select className="select-control" value={studentId} onChange={(event) => setStudentId(event.target.value)}><option value="">Select student</option>{options?.students.map((student) => <option key={student.id} value={student.id}>{student.firstName} {student.lastName} · {student.admissionNumber}</option>)}</select></div><div className="selector-group"><label>Published term</label><select className="select-control" value={termId} onChange={(event) => setTermId(event.target.value)}><option value="">Select published term</option>{options?.terms.map((term) => <option key={term._id} value={term._id}>{options.sessions.find((session) => session._id === term.sessionId)?.name} · {term.name}</option>)}</select></div><span className="pill pill-green"><i /> Published reports only</span></div>
+    {report ? <div className="report-print-area"><article className="report-card">
+      <header className="report-header">{report.settings?.logoUrl ? <img src={report.settings.logoUrl} alt="School logo" width="70" /> : <div className="report-crest">S</div>}<div className="report-school"><h2>{report.settings?.schoolName ?? "School"}</h2><p>{report.settings?.address ?? ""}</p><p>{report.settings?.motto ?? ""}</p><strong>{report.term.name} · {report.term.session}</strong></div></header>
+      <div className="report-student-details"><div><small>STUDENT NAME</small><strong>{report.student.firstName} {report.student.lastName}</strong></div><div><small>ADMISSION NO.</small><strong>{report.student.admissionNumber}</strong></div><div><small>CLASS</small><strong>{report.schoolClass ? `${report.schoolClass.name} ${report.schoolClass.arm}` : "—"}</strong></div><div><small>GENDER</small><strong>{report.student.gender}</strong></div></div>
+      <div className="report-attendance"><span><strong>ATTENDANCE</strong></span><span>Days school opened <b>{report.report.daysPresent + report.report.daysAbsent}</b></span><span>Days present <b>{report.report.daysPresent}</b></span><span>Days absent <b>{report.report.daysAbsent}</b></span></div>
+      <table className="report-scores"><thead><tr><th>SUBJECT</th><th>CA 1</th><th>CA 2</th><th>EXAM</th><th>TOTAL</th><th>GRADE / MILESTONE</th><th>REMARK</th></tr></thead><tbody>{report.scores.map((score) => <tr key={score._id}><td>{score.subject}</td><td>{score.ca1 ?? "—"}</td><td>{score.ca2 ?? "—"}</td><td>{score.exam ?? "—"}</td><td><strong>{score.total ?? "—"}</strong></td><td>{score.grade ?? score.eccdeMilestone ?? "—"}</td><td>{score.remark ?? "—"}</td></tr>)}</tbody><tfoot><tr><td colSpan={4}>TOTAL / TERM AVERAGE</td><td>{report.report.totalScoreObtained}</td><td colSpan={2}>{report.report.termAverage}%</td></tr></tfoot></table>
+      <div className="report-comments"><div><small>FORM TEACHER’S COMMENT</small><p>{report.report.formTeacherComment ?? "—"}</p></div><div><small>PRINCIPAL’S COMMENT</small><p>{report.report.principalComment ?? "—"}</p></div></div>
+      <footer className="report-signatures"><div><i /><small>FORM TEACHER</small></div><div>{report.settings?.principalSignatureUrl && <img src={report.settings.principalSignatureUrl} alt="Principal signature" height="55" />}<i /><small>PRINCIPAL</small></div></footer>
+    </article></div> : <section className="panel"><p>{report === null ? "No published report exists for this student and term." : "Select a student and published term."}</p></section>}
   </>;
 }
 
@@ -338,22 +505,248 @@ function SettingsPage() {
   const [activeTab, setActiveTab] = useState("School profile");
   const tabs = ["School profile", "Sessions & terms", "Grading", "Curriculum", "Staff"];
   return <>
-    <PageHeading eyebrow="ADMINISTRATION" title="School setup" description="Configure school details, academic sessions, grading and curriculum." action={<button className="btn btn-primary"><Check size={15} /> Save changes</button>} />
+    <PageHeading eyebrow="ADMINISTRATION" title="School setup" description="Configure school details, academic sessions, grading and curriculum." />
     <div className="settings-layout"><nav className="settings-tabs">{tabs.map((tab) => <button key={tab} onClick={() => setActiveTab(tab)} className={activeTab === tab ? "selected" : ""}>{tab === "School profile" ? <GraduationCap size={16} /> : tab === "Sessions & terms" ? <ClipboardList size={16} /> : tab === "Grading" ? <FileSpreadsheet size={16} /> : tab === "Curriculum" ? <BookOpenCheck size={16} /> : <UsersRound size={16} />}{tab}<ChevronRight size={14} /></button>)}</nav>
       <div className="settings-content">
-        <section className="panel settings-panel"><div className="panel-heading"><div><h2>{activeTab}</h2><p>{activeTab === "Curriculum" ? "NERDC 2025/2026 subject requirements and validation." : "These details appear on school communications and report cards."}</p></div></div>
-          {activeTab === "Curriculum" ? <div className="curriculum-content"><div className="curriculum-status"><div className="curriculum-icon"><BookOpenCheck size={19} /></div><div><strong>Revised NERDC Curriculum</strong><span>Effective from the 2025/2026 academic session</span></div><span className="pill pill-amber"><i />Deployment required</span></div><div className="curriculum-description">Seed the approved learning areas and subject catalogue for all school sections. Registration validation enforces subject ranges, language and religious-study choices, trade subjects and SSS specialization tracks.</div><div className="curriculum-list">{[
-            ["Early years", "8 learning areas · Pre-Nursery & Nursery"],
-            ["Lower Basic", "Primary 1–3 · 9–10 subjects"],
-            ["Middle Basic", "Primary 4–6 · 11–13 subjects"],
-            ["Junior Secondary", "JSS 1–3 · 12–14 subjects"],
-            ["Senior Secondary", "SSS 1–3 · 8–9 subjects + track electives"],
-          ].map(([title, detail]) => <div key={title}><span className="check-circle"><Check size={13} /></span><strong>{title}</strong><span>{detail}</span></div>)}</div>{import.meta.env.VITE_CONVEX_URL ? <CurriculumSeedButton /> : <button className="btn btn-primary" disabled><Sparkles size={15} />Configure Convex to seed</button>}</div> : <div className="settings-form"><label>School name<input defaultValue="Greenfield Academy" /></label><label>School address<input defaultValue="12 Unity Crescent, Ikeja, Lagos State" /></label><label>School motto<input defaultValue="Excellence through knowledge, character and service" /></label><div className="settings-callout"><ShieldCheck size={17} /><span>School settings are securely managed by your administrator.</span></div></div>}
-        </section>
-        <section className="panel settings-panel compact-settings"><h3>Current academic session</h3><div className="setting-row"><div><strong>2025/2026</strong><span>2nd Term · In progress</span></div><button className="btn btn-secondary">Manage session</button></div><div className="setting-row"><div><strong>Assessment weighting</strong><span>CA 1 20% · CA 2 20% · Examination 60%</span></div><button className="plain-link">Edit <ArrowRight size={14} /></button></div></section>
+        {activeTab === "School profile" && <SchoolProfileSettings />}
+        {activeTab === "Staff" && <StaffSettings />}
+        {activeTab === "Curriculum" && <CurriculumSettings />}
+        {(activeTab === "Sessions & terms" || activeTab === "Grading") && <section className="panel settings-panel"><div className="panel-heading"><div><h2>{activeTab}</h2><p>Manage your school’s {activeTab.toLowerCase()}.</p></div></div><div className="settings-callout"><ShieldCheck size={17} /><span>Session creation and grading settings are administered securely by your school administrator.</span></div></section>}
       </div>
     </div>
   </>;
+}
+
+function SchoolProfileSettings() {
+  const settings = useQuery(api.setup.getSchoolSettings);
+  const saveSettings = useMutation(api.setup.saveSchoolSettings);
+  const createUploadUrl = useMutation(api.setup.createStorageUploadUrl);
+  const [schoolName, setSchoolName] = useState("");
+  const [address, setAddress] = useState("");
+  const [motto, setMotto] = useState("");
+  const [logoStorageId, setLogoStorageId] = useState<Id<"_storage">>();
+  const [signatureStorageId, setSignatureStorageId] = useState<Id<"_storage">>();
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!settings) return;
+    setSchoolName(settings.schoolName);
+    setAddress(settings.address);
+    setMotto(settings.motto ?? "");
+    setLogoStorageId(settings.logoStorageId);
+    setSignatureStorageId(settings.principalSignatureStorageId);
+  }, [settings]);
+
+  async function upload(file: File, kind: "logo" | "signature") {
+    const url = await createUploadUrl({});
+    const response = await fetch(url, { method: "POST", headers: { "Content-Type": file.type || "application/octet-stream" }, body: file });
+    if (!response.ok) throw new Error(`Could not upload the ${kind}.`);
+    const result: unknown = await response.json();
+    if (!result || typeof result !== "object" || !("storageId" in result) || typeof result.storageId !== "string") {
+      throw new Error(`The ${kind} upload did not return a storage ID.`);
+    }
+    if (kind === "logo") setLogoStorageId(result.storageId as Id<"_storage">);
+    else setSignatureStorageId(result.storageId as Id<"_storage">);
+    setMessage(`${kind === "logo" ? "Logo" : "Principal signature"} uploaded. Save changes to apply it.`);
+  }
+
+  async function save() {
+    setPending(true);
+    setMessage("");
+    try {
+      await saveSettings({
+        schoolName,
+        address,
+        motto: motto || undefined,
+        logoStorageId,
+        principalSignatureStorageId: signatureStorageId,
+        ca1Max: settings?.ca1Max ?? 20,
+        ca2Max: settings?.ca2Max ?? 20,
+        examMax: settings?.examMax ?? 60,
+        basicGradingScale: settings?.basicGradingScale ?? [
+          { min: 80, grade: "A", remark: "Excellent" }, { min: 70, grade: "B", remark: "Very Good" },
+          { min: 60, grade: "C", remark: "Good" }, { min: 50, grade: "D", remark: "Pass" },
+          { min: 40, grade: "E", remark: "Needs support" }, { min: 0, grade: "F", remark: "Needs support" },
+        ],
+        sssGradingScale: settings?.sssGradingScale ?? [
+          { min: 75, grade: "A1", remark: "Excellent" }, { min: 70, grade: "B2", remark: "Very Good" },
+          { min: 65, grade: "B3", remark: "Good" }, { min: 60, grade: "C4", remark: "Credit" },
+          { min: 55, grade: "C5", remark: "Credit" }, { min: 50, grade: "C6", remark: "Credit" },
+          { min: 45, grade: "D7", remark: "Pass" }, { min: 40, grade: "E8", remark: "Pass" },
+          { min: 0, grade: "F9", remark: "Fail" },
+        ],
+      });
+      setMessage("School profile saved.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save school settings.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <section className="panel settings-panel">
+    <div className="panel-heading"><div><h2>School profile</h2><p>These details appear on school communications and report cards.</p></div></div>
+    <div className="settings-form">
+      <label>School name<input required value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="School name" /></label>
+      <label>School address<input required value={address} onChange={(event) => setAddress(event.target.value)} placeholder="School address" /></label>
+      <label>School motto<input value={motto} onChange={(event) => setMotto(event.target.value)} placeholder="School motto" /></label>
+      <label>School logo<input type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file, "logo").catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Upload failed.")); }} />{settings?.logoUrl && <img src={settings.logoUrl} alt="Current school logo" width="100" />}</label>
+      <label>Principal signature<input type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file, "signature").catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Upload failed.")); }} />{settings?.signatureUrl && <img src={settings.signatureUrl} alt="Current principal signature" width="160" />}</label>
+      <div className="settings-callout"><ShieldCheck size={17} /><span>Logo and principal signature uploads are stored securely in school storage.</span></div>
+      <div className="seed-action"><button className="btn btn-primary" onClick={save} disabled={pending}>{pending ? "Saving…" : "Save school profile"}</button>{message && <span role="status">{message}</span>}</div>
+    </div>
+  </section>;
+}
+
+function CurriculumSettings() {
+  return <section className="panel settings-panel"><div className="panel-heading"><div><h2>Curriculum</h2><p>NERDC 2025/2026 subject requirements and validation.</p></div></div><div className="curriculum-content"><div className="curriculum-status"><div className="curriculum-icon"><BookOpenCheck size={19} /></div><div><strong>Revised NERDC Curriculum</strong><span>Effective from the 2025/2026 academic session</span></div><span className="pill pill-amber"><i />Deployment required</span></div><div className="curriculum-description">Seed the approved learning areas and subject catalogue for all school sections. Registration validation enforces subject ranges, language and religious-study choices, trade subjects and SSS specialization tracks.</div><div className="curriculum-list">{[
+    ["Early years", "8 learning areas · Pre-Nursery & Nursery"],
+    ["Lower Basic", "Primary 1–3 · 9–10 subjects"],
+    ["Middle Basic", "Primary 4–6 · 11–13 subjects"],
+    ["Junior Secondary", "JSS 1–3 · 12–14 subjects"],
+    ["Senior Secondary", "SSS 1–3 · 8–9 subjects + track electives"],
+  ].map(([title, detail]) => <div key={title}><span className="check-circle"><Check size={13} /></span><strong>{title}</strong><span>{detail}</span></div>)}</div><CurriculumSeedButton /></div></section>;
+}
+
+function StaffSettings() {
+  const setupData = useQuery(api.setup.getAdminSetupData);
+  const createUser = useMutation(api.setup.createUser);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [teacherRoles, setTeacherRoles] = useState<("form_teacher" | "subject_teacher")[]>(["form_teacher"]);
+  const [credential, setCredential] = useState<{ username: string; password: string }>();
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  async function createTeacher(event: React.FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setMessage("");
+    setCredential(undefined);
+    try {
+      const created = await createUser({ name, email, teacherRoles });
+      setCredential({ username: created.username, password: created.password });
+      setName("");
+      setEmail("");
+      setMessage("Staff account created. Copy the initial password now; it will not be shown again.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not create staff account.");
+    } finally {
+      setPending(false);
+    }
+  }
+  function toggleRole(role: "form_teacher" | "subject_teacher") {
+    setTeacherRoles((current) => current.includes(role) ? current.filter((item) => item !== role) : [...current, role]);
+  }
+  return <section className="panel settings-panel">
+    <div className="panel-heading"><div><h2>Staff accounts</h2><p>Create staff credentials and assign teaching responsibilities.</p></div></div>
+    <form className="settings-form" onSubmit={createTeacher}>
+      <label>Teacher name<input required value={name} onChange={(event) => setName(event.target.value)} /></label>
+      <label>Teacher email<input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+      <fieldset><legend>Teacher roles</legend><label><input type="checkbox" checked={teacherRoles.includes("form_teacher")} onChange={() => toggleRole("form_teacher")} /> Form Teacher</label><label><input type="checkbox" checked={teacherRoles.includes("subject_teacher")} onChange={() => toggleRole("subject_teacher")} /> Subject Teacher</label></fieldset>
+      <button className="btn btn-primary" disabled={pending || teacherRoles.length === 0}>{pending ? "Creating…" : "Create teacher account"}</button>
+    </form>
+    {credential && <div className="settings-callout" role="status"><ShieldCheck size={17} /><span>Teacher ID / username: <strong>{credential.username}</strong> · Initial password: <strong>{credential.password}</strong></span></div>}
+    {message && <p role="status">{message}</p>}
+    {setupData && <><h3>Current staff</h3><div className="table-scroll"><table className="data-table"><thead><tr><th>NAME</th><th>EMAIL</th><th>ROLE</th><th>STATUS</th></tr></thead><tbody>{setupData.users.map((staff) => <tr key={staff.id}><td>{staff.name}</td><td>{staff.email}</td><td>{staff.teacherRoles?.join(" + ") ?? staff.role}</td><td>{staff.isActive ? "Active" : "Inactive"}</td></tr>)}</tbody></table></div><ClassSetupForm /><TeacherAssignmentForm /><StudentPortalIdIssuer students={setupData.students} /></>}
+  </section>;
+}
+
+function TeacherAssignmentForm() {
+  const data = useQuery(api.setup.getAdminSetupData);
+  const assignTeacher = useMutation(api.setup.assignTeacher);
+  const [teacherId, setTeacherId] = useState("");
+  const [classId, setClassId] = useState("");
+  const [subjectId, setSubjectId] = useState("");
+  const [sessionId, setSessionId] = useState("");
+  const [message, setMessage] = useState("");
+  const schoolClass = data?.classes.find((item) => item._id === classId);
+  const selectedTeacher = data?.users.find((item) => item.id === teacherId);
+  const options = schoolClass ? data?.subjects.filter((item) => item.section === schoolClass.section) ?? [] : [];
+  const isPrimaryClass = schoolClass && ["pre_nursery", "nursery", "lower_basic", "middle_basic"].includes(schoolClass.section);
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      const result = await assignTeacher({
+        teacherId: teacherId as Id<"users">,
+        classId: classId as Id<"classes">,
+        sessionId: sessionId as Id<"sessions">,
+        subjectId: schoolClass && !["pre_nursery", "nursery", "lower_basic", "middle_basic"].includes(schoolClass.section) ? subjectId as Id<"subjects"> : undefined,
+      });
+      setMessage("assignedAllSubjects" in result && result.assignedAllSubjects ? "Assigned all subjects for this class." : "Subject assignment saved.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save teacher assignment.");
+    }
+  }
+  if (!data) return null;
+  return <form className="settings-form" onSubmit={submit}>
+    <h3>Teacher assignments</h3>
+    <label>Teacher<select required value={teacherId} onChange={(event) => setTeacherId(event.target.value)}><option value="">Select teacher</option>{data.users.filter((item) => item.teacherRoles?.includes("subject_teacher") || item.role === "subject_teacher").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <label>Class<select required value={classId} onChange={(event) => { setClassId(event.target.value); setSubjectId(""); }}><option value="">Select class</option>{data.classes.map((item) => <option key={item._id} value={item._id}>{item.name} {item.arm}</option>)}</select></label>
+    {schoolClass && !isPrimaryClass && <label>Subject<select required value={subjectId} onChange={(event) => setSubjectId(event.target.value)}><option value="">Select subject</option>{options.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}</select></label>}
+    {isPrimaryClass && <p>The assigned form teacher with both roles teaches every subject in Nursery and primary classes.</p>}
+    <label>Academic session<select required value={sessionId} onChange={(event) => setSessionId(event.target.value)}><option value="">Select session</option>{data.sessions.map((session) => <option key={session._id} value={session._id}>{session.name}</option>)}</select></label>
+    <button className="btn btn-secondary" disabled={!selectedTeacher || !schoolClass}>Save assignment</button>{message && <span role="status">{message}</span>}
+  </form>;
+}
+
+function StudentPortalIdIssuer({ students }: { students: { id: Id<"students">; name: string; admissionNumber: string }[] }) {
+  const resetPortalId = useMutation(api.studentManagement.resetStudentPortalId);
+  const [studentId, setStudentId] = useState("");
+  const [issuedId, setIssuedId] = useState("");
+  const [message, setMessage] = useState("");
+  async function issue() {
+    if (!studentId) return;
+    setIssuedId("");
+    setMessage("");
+    try {
+      const result = await resetPortalId({ studentId: studentId as Id<"students"> });
+      setIssuedId(result.portalId);
+      setMessage("New portal ID issued. Copy it now; it will not be shown again.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not issue portal ID.");
+    }
+  }
+  return <section className="settings-form"><h3>Student portal access</h3><p>Issue or rotate a student’s private portal ID. The full ID is only displayed once.</p><label>Student<select value={studentId} onChange={(event) => { setStudentId(event.target.value); setIssuedId(""); }}><option value="">Select student</option>{students.map((student) => <option key={student.id} value={student.id}>{student.name} · {student.admissionNumber}</option>)}</select></label><button className="btn btn-secondary" disabled={!studentId} onClick={() => void issue()}>Issue new portal ID</button>{issuedId && <p role="status"><strong>Portal ID: {issuedId}</strong></p>}{message && <p role="status">{message}</p>}</section>;
+}
+
+function ClassSetupForm() {
+  const data = useQuery(api.setup.getAdminSetupData);
+  const createClass = useMutation(api.setup.createClass);
+  const [name, setName] = useState("");
+  const [arm, setArm] = useState("A");
+  const [section, setSection] = useState<"pre_nursery" | "nursery" | "lower_basic" | "middle_basic" | "jss" | "sss">("lower_basic");
+  const [levelOrder, setLevelOrder] = useState(3);
+  const [sssTrack, setSssTrack] = useState<"science" | "humanities" | "business">("science");
+  const [formTeacherId, setFormTeacherId] = useState("");
+  const [message, setMessage] = useState("");
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    try {
+      await createClass({
+        name,
+        arm,
+        section,
+        levelOrder,
+        sssTrack: section === "sss" ? sssTrack : undefined,
+        formTeacherId: formTeacherId ? formTeacherId as Id<"users"> : undefined,
+      });
+      setName("");
+      setMessage("Class created.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not create class.");
+    }
+  }
+  if (!data) return null;
+  return <form className="settings-form" onSubmit={submit}><h3>Create class</h3>
+    <label>Class name<input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Primary 5" /></label>
+    <label>Arm<input required value={arm} onChange={(event) => setArm(event.target.value)} /></label>
+    <label>Section<select value={section} onChange={(event) => { const selected = event.target.value as typeof section; setSection(selected); setLevelOrder(selected === "pre_nursery" ? 1 : selected === "nursery" ? 2 : selected === "lower_basic" ? 3 : selected === "middle_basic" ? 6 : selected === "jss" ? 9 : 12); }}><option value="pre_nursery">Pre-Nursery</option><option value="nursery">Nursery</option><option value="lower_basic">Primary 1–3</option><option value="middle_basic">Primary 4–6</option><option value="jss">Junior Secondary</option><option value="sss">Senior Secondary</option></select></label>
+    <label>Level order<input type="number" min={section === "pre_nursery" ? 1 : section === "nursery" ? 2 : section === "lower_basic" ? 3 : section === "middle_basic" ? 6 : section === "jss" ? 9 : 12} max={section === "pre_nursery" ? 1 : section === "nursery" ? 2 : section === "lower_basic" ? 5 : section === "middle_basic" ? 8 : section === "jss" ? 11 : 14} value={levelOrder} onChange={(event) => setLevelOrder(Number(event.target.value))} /></label>
+    {section === "sss" && <label>Specialization<select value={sssTrack} onChange={(event) => setSssTrack(event.target.value as typeof sssTrack)}><option value="science">Science</option><option value="humanities">Humanities</option><option value="business">Business</option></select></label>}
+    <label>Form teacher<select value={formTeacherId} onChange={(event) => setFormTeacherId(event.target.value)}><option value="">Unassigned</option>{data.users.filter((item) => item.teacherRoles?.includes("form_teacher") || item.role === "form_teacher").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+    <button className="btn btn-secondary">Create class</button>{message && <span role="status">{message}</span>}
+  </form>;
 }
 
 function CurriculumSeedButton() {
@@ -376,64 +769,114 @@ function CurriculumSeedButton() {
 }
 
 function ParentPortal() {
-  const [admission, setAdmission] = useState("");
-  const [pin, setPin] = useState("");
-  const [loggedIn, setLoggedIn] = useState(false);
-  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div>{!loggedIn ? <section className="portal-card"><div className="portal-icon"><GraduationCap size={23} /></div><h1>Welcome back</h1><p>Sign in to view your child’s published school results.</p><form onSubmit={(event) => { event.preventDefault(); setLoggedIn(true); }}><label>Admission number<input required value={admission} onChange={(event) => setAdmission(event.target.value)} placeholder="e.g. NGA/24/001" /></label><label>Parent access PIN<input required type="password" inputMode="numeric" minLength={4} maxLength={12} value={pin} onChange={(event) => setPin(event.target.value)} placeholder="Enter your PIN" /></label><button className="btn btn-primary">View results <ArrowRight size={16} /></button></form><small>Your PIN was provided by the school administrator.</small></section> : <section className="portal-card portal-results"><div className="success-icon"><Check size={21} /></div><h1>Results are not published yet</h1><p>We couldn’t find published term reports for this admission number. Please check back after the school publishes results.</p><button className="btn btn-secondary" onClick={() => setLoggedIn(false)}>Back to sign in</button></section>}<span className="portal-foot">Secure parent portal · Greenfield Academy</span></div>;
+  return import.meta.env.VITE_CONVEX_URL ? <ConnectedStudentPortal /> : <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><h1>Student portal</h1><p>Connect the school portal to verify your student ID and view published results.</p></section><span className="portal-foot">Secure student portal · ClassLedger</span></div>;
+}
+
+function ConnectedStudentPortal() {
+  const [portalId, setPortalId] = useState("");
+  const [submittedId, setSubmittedId] = useState("");
+  const result = useQuery(api.parentPortal.getPublishedReports, submittedId ? { portalId: submittedId } : "skip");
+  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div>
+    {!submittedId || result === null ? <section className="portal-card"><div className="portal-icon"><GraduationCap size={23} /></div><h1>Student results portal</h1><p>Enter your school-issued portal ID to see published results.</p><form onSubmit={(event) => { event.preventDefault(); setSubmittedId(portalId.trim()); }}><label>Portal ID<input required value={portalId} onChange={(event) => setPortalId(event.target.value)} autoComplete="off" placeholder="Enter your portal ID" /></label><button className="btn btn-primary">View published results <ArrowRight size={16} /></button></form>{result === null && submittedId && <p role="alert">That portal ID is invalid. Check it and try again.</p>}<small>Your portal ID is private. Anyone who has it can access your published results.</small></section> :
+      result === undefined ? <section className="portal-card"><p>Checking your portal ID…</p></section> :
+        <section className="portal-card portal-results"><div className="success-icon"><Check size={21} /></div><h1>{result.student.firstName} {result.student.lastName}</h1>
+          {result.reports.length ? result.reports.map((report) => <article className="panel" key={report._id}><h2>{report.termName} · {report.className}</h2><p>Term average: <strong>{report.termAverage}%</strong> · Position: {report.classPosition ?? "—"}</p><div className="table-scroll"><table className="data-table"><thead><tr><th>SUBJECT</th><th>SCORE</th><th>GRADE</th></tr></thead><tbody>{report.scores.map((score) => <tr key={score._id}><td>{score.subject}</td><td>{score.total ?? score.eccdeMilestone ?? "—"}</td><td>{score.grade ?? "—"}</td></tr>)}</tbody></table></div></article>) : <p>No reports have been published for this student yet.</p>}
+          <button className="btn btn-secondary" onClick={() => { setSubmittedId(""); setPortalId(""); }}>Sign out</button>
+        </section>}
+    <span className="portal-foot">Secure student portal · ClassLedger</span></div>;
 }
 
 function StaffSignIn() {
-  const { signIn } = useSignInWithGoogle(api.auth);
-  const { flowError } = useOauth();
-  const [pending, setPending] = useState(false);
+  const passwordAuth = useSignInWithUsernamePassword({
+    signInWithUsernamePassword: api.auth.signInWithEmailAndPassword,
+  });
+  const bootstrapAdmin = useMutation(api.setup.bootstrapAdmin);
   const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [teacherId, setTeacherId] = useState("");
+  const [teacherPassword, setTeacherPassword] = useState("");
+  const [bootstrapName, setBootstrapName] = useState("");
+  const [bootstrapEmail, setBootstrapEmail] = useState("");
+  const [setupSecret, setSetupSecret] = useState("");
+  const [bootstrapPassword, setBootstrapPassword] = useState("");
+  const [bootstrapPending, setBootstrapPending] = useState(false);
 
-  async function handleSignIn() {
-    setPending(true);
+  async function signIn(identity: string, password: string) {
+    setError(null);
+    const result = await passwordAuth.signIn({ username: identity, password });
+    if (result.status !== "complete") setError("Email or teacher ID and password were not accepted.");
+  }
+
+  async function handleAdminSignIn(event: React.FormEvent) {
+    event.preventDefault();
+    await signIn(email, adminPassword);
+  }
+
+  async function handleTeacherSignIn(event: React.FormEvent) {
+    event.preventDefault();
+    await signIn(teacherId, teacherPassword);
+  }
+
+  async function handleBootstrap(event: React.FormEvent) {
+    event.preventDefault();
+    setBootstrapPending(true);
     setError(null);
     try {
-      const result = await signIn({ redirectTo: window.location.origin });
-      if (result.status === "error") setError("Sign-in could not be started. Check the Google OAuth configuration.");
+      await bootstrapAdmin({ name: bootstrapName, email: bootstrapEmail, setupSecret, password: bootstrapPassword });
+      setEmail(bootstrapEmail);
+      setAdminPassword(bootstrapPassword);
+      setBootstrapName("");
+      setSetupSecret("");
+      setBootstrapPassword("");
+      setError("Administrator account initialized. Signing in…");
+      const result = await passwordAuth.signIn({ username: bootstrapEmail, password: bootstrapPassword });
+      if (result.status !== "complete") setError("Administrator is initialized. Sign in with the email and password you just set.");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Google sign-in failed. Please try again.");
+      setError(cause instanceof Error ? cause.message : "Could not initialize the administrator account.");
     } finally {
-      setPending(false);
+      setBootstrapPending(false);
     }
   }
 
-  const flowErrorMessage = flowError
-    ? flowError.error === "ACCESS_DENIED"
-      ? "Google sign-in was cancelled."
-      : "Google sign-in failed. Please try again."
-    : null;
-
-  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><div className="portal-icon"><ShieldCheck size={22} /></div><h1>Staff sign in</h1><p>Sign in with your school Google account to manage classes and results.</p>{(error || flowErrorMessage) && <div className="auth-error" role="alert">{error ?? flowErrorMessage}</div>}<button className="btn btn-primary" onClick={handleSignIn} disabled={pending}>{pending ? "Connecting…" : "Continue with Google"}<ArrowRight size={16} /></button><small>Only active school accounts can access staff tools.</small></section><span className="portal-foot">Secure staff access · Greenfield Academy</span></div>;
+  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><div className="portal-icon"><ShieldCheck size={22} /></div><h1>Staff sign in</h1><p>Administrators sign in with their school email. Teachers use the teacher ID issued by an administrator.</p>{error && <div className="auth-error" role="alert">{error}</div>}
+    <form onSubmit={handleAdminSignIn}><label>Administrator email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} /></label><button className="btn btn-primary" disabled={passwordAuth.pending}>{passwordAuth.pending ? "Signing in…" : "Administrator sign in"}</button></form>
+    <details><summary>Teacher sign in</summary><form onSubmit={handleTeacherSignIn}><label>Teacher ID<input required autoComplete="username" value={teacherId} onChange={(event) => setTeacherId(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={teacherPassword} onChange={(event) => setTeacherPassword(event.target.value)} /></label><button className="btn btn-secondary" disabled={passwordAuth.pending}>Teacher sign in</button></form></details>
+    <details><summary>First-time administrator setup</summary><p>One-time setup requires the secret configured by the deployment administrator. Self-service sign-up is disabled.</p><form onSubmit={handleBootstrap}><label>Administrator name<input required value={bootstrapName} onChange={(event) => setBootstrapName(event.target.value)} /></label><label>Administrator email<input type="email" required value={bootstrapEmail} onChange={(event) => setBootstrapEmail(event.target.value)} /></label><label>One-time setup secret<input type="password" required minLength={32} autoComplete="off" value={setupSecret} onChange={(event) => setSetupSecret(event.target.value)} /></label><label>Choose administrator password<input required type="password" minLength={10} autoComplete="new-password" value={bootstrapPassword} onChange={(event) => setBootstrapPassword(event.target.value)} /></label><button className="btn btn-secondary" disabled={bootstrapPending}>{bootstrapPending ? "Setting up…" : "Initialize administrator"}</button></form></details>
+    <small>Only active, administrator-provisioned accounts can access staff tools.</small></section><span className="portal-foot">Secure staff access · ClassLedger</span></div>;
 }
 
-function AuthenticationBoundary({ children }: { children: ReactNode }) {
+function AuthenticationBoundary() {
   const { isLoading, isAuthenticated } = useConvexAuth();
   const user = useQuery(api.authUsers.currentUser, isAuthenticated ? {} : "skip");
   if (isLoading || (isAuthenticated && user === undefined)) return <div className="auth-loading">Checking your secure session…</div>;
   if (!isAuthenticated) return <StaffSignIn />;
   if (!user?.isActive) return <div className="portal-wrap"><section className="portal-card"><h1>Account access unavailable</h1><p>Your school account is inactive or has not been provisioned. Contact the school administrator.</p></section></div>;
-  return children;
+  return <Workspace user={user} />;
+}
+
+function AccessNotice() {
+  return <section className="panel"><h2>Administrator access required</h2><p>Your account can view results but cannot edit scores or school settings.</p></section>;
+}
+
+function Workspace({ user }: { user: CurrentUser | null }) {
+  const [rows, setRows] = useState<Student[]>(initialStudents);
+  const isAdmin = user?.role === "admin";
+  const isDemo = !import.meta.env.VITE_CONVEX_URL;
+  return <Shell user={user}><Routes>
+    <Route path="/" element={<Navigate to="/dashboard" replace />} />
+    <Route path="/dashboard" element={<Dashboard />} />
+    <Route path="/students" element={isAdmin ? user ? <ConnectedStudentsPage /> : <StudentsPage rows={rows} setRows={setRows} /> : isDemo ? <StudentsPage rows={rows} setRows={setRows} /> : <AccessNotice />} />
+    <Route path="/score-entry" element={isAdmin ? <ConnectedScoreEntry /> : <AccessNotice />} />
+    <Route path="/broadsheet" element={isDemo ? <Broadsheet isAdmin={isAdmin} /> : <ConnectedBroadsheet isAdmin={isAdmin} />} />
+    <Route path="/reports" element={isDemo ? <ReportCards isAdmin={isAdmin} /> : isAdmin ? <ConnectedReportCards /> : <AccessNotice />} />
+    <Route path="/settings" element={isAdmin ? <SettingsPage /> : <AccessNotice />} />
+    <Route path="*" element={<Dashboard />} />
+  </Routes></Shell>;
 }
 
 export default function App() {
-  const [rows, setRows] = useState<Student[]>(initialStudents);
   const location = useLocation();
   if (location.pathname === "/portal") return <ParentPortal />;
-  const staffRoutes = <Shell><Routes>
-    <Route path="/" element={<Navigate to="/dashboard" replace />} />
-    <Route path="/dashboard" element={<Dashboard />} />
-    <Route path="/students" element={<StudentsPage rows={rows} setRows={setRows} />} />
-    <Route path="/score-entry" element={<ScoreEntry />} />
-    <Route path="/broadsheet" element={<Broadsheet />} />
-    <Route path="/reports" element={<ReportCards />} />
-    <Route path="/settings" element={<SettingsPage />} />
-    <Route path="*" element={<Dashboard />} />
-  </Routes></Shell>;
-  return import.meta.env.VITE_CONVEX_URL
-    ? <AuthenticationBoundary>{staffRoutes}</AuthenticationBoundary>
-    : staffRoutes;
+  return import.meta.env.VITE_CONVEX_URL ? <AuthenticationBoundary /> : <Workspace user={null} />;
 }

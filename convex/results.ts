@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation, query } from "./_generated/server";
-import { requireStaffRole } from "./authUsers";
+import { hasStaffRole, requireStaffRole } from "./authUsers";
 import { calculateTotal, DEFAULT_BASIC_GRADES, DEFAULT_SSS_GRADES, getClassStatistics, getGrade, rankScores } from "./grading";
 import { validateEnrollment } from "./nerdcValidation";
 
@@ -9,6 +9,48 @@ const traitValues = v.object({
 });
 const psychomotorValues = v.object({
   handwriting: v.number(), sports: v.number(), verbalFluency: v.number(), musicalSkills: v.number(), handlingTools: v.number(),
+});
+
+export const getScoreEntryRows = query({
+  args: {
+    classId: v.id("classes"),
+    subjectId: v.id("subjects"),
+    termId: v.id("terms"),
+  },
+  handler: async (ctx, { classId, subjectId, termId }) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const [schoolClass, subject, term, students] = await Promise.all([
+      ctx.db.get(classId),
+      ctx.db.get(subjectId),
+      ctx.db.get(termId),
+      ctx.db.query("students").withIndex("by_status_class", (q) => q.eq("status", "active").eq("currentClassId", classId)).collect(),
+    ]);
+    if (!schoolClass || !subject || !term || subject.section !== schoolClass.section) throw new Error("Class, subject, or term is invalid.");
+    const [registrations, scores] = await Promise.all([
+      Promise.all(students.map((student) => ctx.db.query("studentSubjects").withIndex("by_student_session", (q) => q.eq("studentId", student._id).eq("sessionId", term.sessionId)).collect())),
+      ctx.db.query("scores").withIndex("by_class_term_subject", (q) => q.eq("classId", classId).eq("termId", termId).eq("subjectId", subjectId)).collect(),
+    ]);
+    return {
+      students: students.filter((_, index) => registrations[index].some((row) => row.subjectId === subjectId)).map((student) => {
+        const score = scores.find((row) => row.studentId === student._id);
+        return {
+          id: student._id,
+          name: `${student.firstName} ${student.lastName}`,
+          admissionNumber: student.admissionNumber,
+          ca1: score?.ca1 ?? 0,
+          ca2: score?.ca2 ?? 0,
+          exam: score?.exam ?? 0,
+          milestone: score?.eccdeMilestone,
+          status: score?.status ?? "draft",
+        };
+      }),
+      className: schoolClass.name,
+      classArm: schoolClass.arm,
+      subjectName: subject.name,
+      section: schoolClass.section,
+      sessionId: term.sessionId,
+    };
+  },
 });
 
 export const saveScore = mutation({
@@ -23,7 +65,7 @@ export const saveScore = mutation({
     exam: v.number(),
   },
   handler: async (ctx, args) => {
-    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const [student, subject, schoolClass, term, settings, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -35,10 +77,6 @@ export const saveScore = mutation({
     if (!student || student.status !== "active" || student.currentClassId !== args.classId) throw new Error("Student is not active in the selected class.");
     if (!subject || !schoolClass || !term || term.sessionId !== args.sessionId) throw new Error("The selected class, subject, term, or session is invalid.");
     if (!registration.some((row) => row.subjectId === args.subjectId)) throw new Error("The student is not registered for this subject in the session.");
-    if (teacher.role !== "admin") {
-      const assignment = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", teacher._id).eq("sessionId", args.sessionId)).collect();
-      if (!assignment.some((row) => row.classId === args.classId && row.subjectId === args.subjectId)) throw new Error("You are not assigned to teach this class and subject.");
-    }
     if (term.isPublished) throw new Error("Published term results are locked.");
     const weights = settings ?? { ca1Max: 20, ca2Max: 20, examMax: 60, basicGradingScale: DEFAULT_BASIC_GRADES, sssGradingScale: DEFAULT_SSS_GRADES };
     const total = calculateTotal(args.ca1, args.ca2, args.exam, weights);
@@ -82,7 +120,7 @@ export const saveMilestone = mutation({
     eccdeMilestone: v.union(v.literal("Emerging"), v.literal("Developing"), v.literal("Achieved")),
   },
   handler: async (ctx, args) => {
-    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const [student, subject, schoolClass, term, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -94,10 +132,6 @@ export const saveMilestone = mutation({
     if (!subject || !term || term.sessionId !== args.sessionId || term.isPublished) throw new Error("Subject or term is invalid or locked.");
     if (schoolClass.section !== "pre_nursery" && schoolClass.section !== "nursery") throw new Error("Milestone ratings are only for Pre-Nursery and Nursery.");
     if (!registration.some((row) => row.subjectId === args.subjectId)) throw new Error("Student is not registered for this learning area.");
-    if (teacher.role !== "admin") {
-      const assignments = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", teacher._id).eq("sessionId", args.sessionId)).collect();
-      if (!assignments.some((row) => row.classId === args.classId && row.subjectId === args.subjectId)) throw new Error("You are not assigned to this learning area.");
-    }
     const existingRows = await ctx.db.query("scores").withIndex("by_student_term", (q) => q.eq("studentId", args.studentId).eq("termId", args.termId)).collect();
     const existing = existingRows.find((row) => row.subjectId === args.subjectId);
     if (existing && existing.status !== "draft") throw new Error("Only draft assessments can be changed.");
@@ -111,14 +145,10 @@ export const saveMilestone = mutation({
 export const submitSubjectResults = mutation({
   args: { classId: v.id("classes"), subjectId: v.id("subjects"), termId: v.id("terms") },
   handler: async (ctx, { classId, subjectId, termId }) => {
-    const teacher = await requireStaffRole(ctx, ["subject_teacher", "admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const term = await ctx.db.get(termId);
     const schoolClass = await ctx.db.get(classId);
     if (!term || !schoolClass || term.isPublished) throw new Error("Term or class is unavailable or already published.");
-    if (teacher.role !== "admin") {
-      const assignments = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", teacher._id).eq("sessionId", term.sessionId)).collect();
-      if (!assignments.some((row) => row.classId === classId && row.subjectId === subjectId)) throw new Error("You are not assigned to this subject.");
-    }
     const rows = await ctx.db.query("scores").withIndex("by_class_term_subject", (q) => q.eq("classId", classId).eq("termId", termId).eq("subjectId", subjectId)).collect();
     const students = await ctx.db.query("students").withIndex("by_status_class", (q) => q.eq("status", "active").eq("currentClassId", classId)).collect();
     const registrations = await Promise.all(students.map((student) =>
@@ -202,7 +232,7 @@ export const saveTermReport = mutation({
     formTeacherComment: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await requireStaffRole(ctx, ["form_teacher", "admin"]);
+    await requireStaffRole(ctx, ["admin"]);
     const [student, schoolClass, term] = await Promise.all([ctx.db.get(args.studentId), ctx.db.get(args.classId), ctx.db.get(args.termId)]);
     if (!student || student.currentClassId !== args.classId || !schoolClass || !term || term.sessionId !== args.sessionId) {
       throw new Error("Student, class, term, and session do not match.");
@@ -213,7 +243,6 @@ export const saveTermReport = mutation({
     }
     const allRatings = [...Object.values(args.affective), ...Object.values(args.psychomotor)];
     if (allRatings.some((value) => !Number.isInteger(value) || value < 1 || value > 5)) throw new Error("Trait ratings must be whole numbers from 1 to 5.");
-    if (user.role !== "admin" && schoolClass.formTeacherId !== user._id) throw new Error("You are not the form teacher for this class.");
     const scores = await ctx.db.query("scores").withIndex("by_student_term", (q) => q.eq("studentId", args.studentId).eq("termId", args.termId)).collect();
     if (scores.some((row) => row.status !== "approved")) throw new Error("Scores must be approved before completing the report.");
     const registrations = await ctx.db.query("studentSubjects").withIndex("by_student_session", (q) => q.eq("studentId", args.studentId).eq("sessionId", args.sessionId)).collect();
@@ -258,20 +287,96 @@ export const classBroadsheet = query({
       ctx.db.query("termReports").withIndex("by_class_term", (q) => q.eq("classId", classId).eq("termId", termId)).collect(),
     ]);
     if (!schoolClass || !term) throw new Error("Class or term not found.");
-    if (user.role === "form_teacher" && schoolClass.formTeacherId !== user._id) throw new Error("You are not the form teacher for this class.");
-    if (user.role === "subject_teacher") {
-      const assignments = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", user._id).eq("sessionId", term.sessionId)).collect();
-      if (!assignments.some((assignment) => assignment.classId === classId)) throw new Error("You are not assigned to teach this class.");
+    if (!hasStaffRole(user, "admin")) {
+      const isFormTeacher = hasStaffRole(user, "form_teacher") && schoolClass.formTeacherId === user._id;
+      const assignments = hasStaffRole(user, "subject_teacher")
+        ? await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", user._id).eq("sessionId", term.sessionId)).collect()
+        : [];
+      const isAssignedSubjectTeacher = assignments.some((assignment) => assignment.classId === classId);
+      if (!isFormTeacher && !isAssignedSubjectTeacher) throw new Error("You are not assigned to this class.");
     }
     const classScores = scores.filter((score) => score.classId === classId);
     const subjectById = new Map(subjects.map((subject) => [subject._id, subject]));
     return {
       students: students.map((student) => ({
-        ...student,
+        _id: student._id,
+        admissionNumber: student.admissionNumber,
+        firstName: student.firstName,
+        lastName: student.lastName,
+        middleName: student.middleName,
+        gender: student.gender,
+        currentClassId: student.currentClassId,
         scores: classScores.filter((score) => score.studentId === student._id).map((score) => ({ ...score, subject: subjectById.get(score.subjectId)?.name ?? "Unknown" })),
         report: reports.find((report) => report.studentId === student._id),
       })),
-      subjects: subjects.filter((subject) => classScores.some((score) => score.subjectId === subject._id)),
+      subjects: subjects.filter((subject) => subject.section === schoolClass.section),
+    };
+  },
+});
+
+export const getAdminReportOptions = query({
+  args: {},
+  handler: async (ctx) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const [students, terms, sessions, settings] = await Promise.all([
+      ctx.db.query("students").collect(),
+      ctx.db.query("terms").collect(),
+      ctx.db.query("sessions").collect(),
+      ctx.db.query("schoolSettings").first(),
+    ]);
+    return {
+      students: students.map(({ _id, firstName, lastName, admissionNumber }) => ({ id: _id, firstName, lastName, admissionNumber })),
+      terms: terms.filter((term) => term.isPublished),
+      sessions,
+      settings: settings ? {
+        schoolName: settings.schoolName,
+        address: settings.address,
+        motto: settings.motto,
+        logoUrl: settings.logoStorageId ? await ctx.storage.getUrl(settings.logoStorageId) : null,
+        principalSignatureUrl: settings.principalSignatureStorageId ? await ctx.storage.getUrl(settings.principalSignatureStorageId) : null,
+      } : null,
+    };
+  },
+});
+
+export const getAdminReportCard = query({
+  args: { studentId: v.id("students"), termId: v.id("terms") },
+  handler: async (ctx, { studentId, termId }) => {
+    await requireStaffRole(ctx, ["admin"]);
+    const [student, term, report] = await Promise.all([
+      ctx.db.get(studentId),
+      ctx.db.get(termId),
+      ctx.db.query("termReports").withIndex("by_student_term", (q) => q.eq("studentId", studentId).eq("termId", termId)).unique(),
+    ]);
+    if (!student || !term || !term.isPublished || !report || report.status !== "published") return null;
+    const [schoolClass, session, settings, scores] = await Promise.all([
+      ctx.db.get(report.classId),
+      ctx.db.get(term.sessionId),
+      ctx.db.query("schoolSettings").first(),
+      ctx.db.query("scores").withIndex("by_student_term", (q) => q.eq("studentId", studentId).eq("termId", termId)).collect(),
+    ]);
+    const subjectScores = await Promise.all(scores.filter((score) => score.status === "approved").map(async (score) => ({
+      ...score,
+      subject: (await ctx.db.get(score.subjectId))?.name ?? "Unknown",
+    })));
+    return {
+      student: {
+        firstName: student.firstName,
+        lastName: student.lastName,
+        admissionNumber: student.admissionNumber,
+        gender: student.gender,
+      },
+      schoolClass: schoolClass ? { name: schoolClass.name, arm: schoolClass.arm } : null,
+      term: { name: term.name, session: session?.name ?? "" },
+      report,
+      scores: subjectScores,
+      settings: settings ? {
+        schoolName: settings.schoolName,
+        address: settings.address,
+        motto: settings.motto,
+        logoUrl: settings.logoStorageId ? await ctx.storage.getUrl(settings.logoStorageId) : null,
+        principalSignatureUrl: settings.principalSignatureStorageId ? await ctx.storage.getUrl(settings.principalSignatureStorageId) : null,
+      } : null,
     };
   },
 });
@@ -332,7 +437,7 @@ export const promoteClass = mutation({
 export const validateStudentSubjects = query({
   args: { studentId: v.id("students"), sessionId: v.id("sessions") },
   handler: async (ctx, { studentId, sessionId }) => {
-    await requireStaffRole(ctx, ["admin", "form_teacher"]);
+    const user = await requireStaffRole(ctx, ["admin", "form_teacher"]);
     const [student, registrations] = await Promise.all([
       ctx.db.get(studentId),
       ctx.db.query("studentSubjects").withIndex("by_student_session", (q) => q.eq("studentId", studentId).eq("sessionId", sessionId)).collect(),
@@ -340,6 +445,7 @@ export const validateStudentSubjects = query({
     if (!student) throw new Error("Student not found.");
     const schoolClass = await ctx.db.get(student.currentClassId);
     if (!schoolClass) throw new Error("Student class not found.");
+    if (!hasStaffRole(user, "admin") && schoolClass.formTeacherId !== user._id) throw new Error("You are not the form teacher for this class.");
     const subjects = await Promise.all(registrations.map((row) => ctx.db.get(row.subjectId)));
     return validateEnrollment(schoolClass.section, subjects.flatMap((subject) => subject ? [subject.name] : []), student.sssTrack);
   },
