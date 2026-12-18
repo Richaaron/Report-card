@@ -1,56 +1,37 @@
 import { v } from "convex/values";
 import { components } from "./_generated/api";
-import { env } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { hasStaffRole, requireStaffRole } from "./authUsers";
+import { isPrimarySection } from "./scoreAccess";
+import { DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_NAME, DEFAULT_ADMIN_PASSWORD } from "./defaultAdmin";
 
 const section = v.union(v.literal("pre_nursery"), v.literal("nursery"), v.literal("lower_basic"), v.literal("middle_basic"), v.literal("jss"), v.literal("sss"));
 const teacherRole = v.union(v.literal("form_teacher"), v.literal("subject_teacher"));
 const grade = v.array(v.object({ min: v.number(), grade: v.string(), remark: v.string() }));
 
-export const bootstrapAdmin = mutation({
-  args: {
-    setupSecret: v.string(),
-    email: v.string(),
-    name: v.string(),
-    password: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const email = args.email.trim().toLowerCase();
-    if (
-      env.INITIAL_ADMIN_SETUP_SECRET.length < 32
-      || args.setupSecret !== env.INITIAL_ADMIN_SETUP_SECRET
-      || email !== env.INITIAL_ADMIN_EMAIL.trim().toLowerCase()
-      || !args.name.trim()
-    ) {
-      throw new Error("Initial administrator setup is not authorized.");
-    }
+export const ensureDefaultAdmin = mutation({
+  args: {},
+  handler: async (ctx) => {
     const admins = await ctx.db.query("users").withIndex("by_role", (q) => q.eq("role", "admin")).collect();
-    const existingAdmin = admins.find((user) => user.email === email);
-    if (admins.length && (!existingAdmin || admins.length > 1)) throw new Error("An administrator already exists.");
-    const existingUsername = existingAdmin
-      ? await ctx.runQuery(components.authUsername.public.getUsername, { userId: existingAdmin._id })
-      : null;
-    if (existingUsername) throw new Error("Initial administrator setup has already been completed.");
-    if (!existingAdmin && await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", email)).unique()) {
-      throw new Error("The initial administrator email is already in use.");
-    }
-    const userId = existingAdmin?._id ?? await ctx.db.insert("users", {
-      name: args.name.trim(),
-      email,
+    if (admins.length) return { email: admins[0].email, created: false };
+    const existing = await ctx.db.query("users").withIndex("by_email", (q) => q.eq("email", DEFAULT_ADMIN_EMAIL)).unique();
+    if (existing) throw new Error("The default administrator email is already in use.");
+    const userId = await ctx.db.insert("users", {
+      name: DEFAULT_ADMIN_NAME,
+      email: DEFAULT_ADMIN_EMAIL,
       role: "admin",
       isActive: true,
     });
-    const usernameResult = await ctx.runMutation(components.authUsername.public.setUsername, { userId, username: email });
-    if (!usernameResult.success) throw new Error("Could not provision the administrator email.");
+    const usernameResult = await ctx.runMutation(components.authUsername.public.setUsername, { userId, username: DEFAULT_ADMIN_EMAIL });
+    if (!usernameResult.success) throw new Error("Could not provision the default administrator email.");
     const passwordResult = await ctx.runMutation(components.authPassword.public._internal_dangerous_setPassword, {
       userId,
-      password: args.password,
+      password: DEFAULT_ADMIN_PASSWORD,
       minimumLength: 10,
     });
-    if (!passwordResult.success) throw new Error("Choose a valid administrator password.");
-    if (existingAdmin) await ctx.db.patch(userId, { name: args.name.trim(), isActive: true });
-    return { created: true, email };
+    if (!passwordResult.success) throw new Error("Could not set the default administrator password.");
+    return { email: DEFAULT_ADMIN_EMAIL, created: true };
   },
 });
 
@@ -94,7 +75,7 @@ export const getAdminSetupData = query({
 export const getScoreEntryOptions = query({
   args: {},
   handler: async (ctx) => {
-    await requireStaffRole(ctx, ["admin"]);
+    const user = await requireStaffRole(ctx, ["admin", "subject_teacher"]);
     const [classes, subjects, sessions, terms, settings] = await Promise.all([
       ctx.db.query("classes").collect(),
       ctx.db.query("subjects").collect(),
@@ -102,7 +83,19 @@ export const getScoreEntryOptions = query({
       ctx.db.query("terms").collect(),
       ctx.db.query("schoolSettings").first(),
     ]);
-    return { classes, subjects, sessions, terms, settings };
+    if (hasStaffRole(user, "admin")) return { classes, subjects, sessions, terms, settings, classSubjects: null };
+    const assignments = await ctx.db.query("teacherAssignments").withIndex("by_teacher_session", (q) => q.eq("teacherId", user._id)).collect();
+    const classSubjects: Record<string, Id<"subjects">[]> = {};
+    const allowedClasses = classes.filter((schoolClass) => {
+      const allowed = isPrimarySection(schoolClass.section)
+        ? (schoolClass.formTeacherId === user._id ? subjects.filter((subject) => subject.section === schoolClass.section) : [])
+        : subjects.filter((subject) => assignments.some((assignment) => assignment.classId === schoolClass._id && assignment.subjectId === subject._id));
+      if (!allowed.length) return false;
+      classSubjects[schoolClass._id] = allowed.map((subject) => subject._id);
+      return true;
+    });
+    const allowedSubjectIds = new Set(Object.values(classSubjects).flat());
+    return { classes: allowedClasses, subjects: subjects.filter((subject) => allowedSubjectIds.has(subject._id)), sessions, terms, settings, classSubjects };
   },
 });
 

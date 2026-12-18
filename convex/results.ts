@@ -3,6 +3,7 @@ import { mutation, query } from "./_generated/server";
 import { hasStaffRole, requireStaffRole } from "./authUsers";
 import { calculateTotal, DEFAULT_BASIC_GRADES, DEFAULT_SSS_GRADES, getClassStatistics, getGrade, rankScores } from "./grading";
 import { validateEnrollment } from "./nerdcValidation";
+import { canEnterSubjectScores } from "./scoreAccess";
 
 const traitValues = v.object({
   punctuality: v.number(), neatness: v.number(), honesty: v.number(), politeness: v.number(), selfControl: v.number(), attentiveness: v.number(),
@@ -18,7 +19,7 @@ export const getScoreEntryRows = query({
     termId: v.id("terms"),
   },
   handler: async (ctx, { classId, subjectId, termId }) => {
-    await requireStaffRole(ctx, ["admin"]);
+    const user = await requireStaffRole(ctx, ["admin", "subject_teacher"]);
     const [schoolClass, subject, term, students] = await Promise.all([
       ctx.db.get(classId),
       ctx.db.get(subjectId),
@@ -26,6 +27,7 @@ export const getScoreEntryRows = query({
       ctx.db.query("students").withIndex("by_status_class", (q) => q.eq("status", "active").eq("currentClassId", classId)).collect(),
     ]);
     if (!schoolClass || !subject || !term || subject.section !== schoolClass.section) throw new Error("Class, subject, or term is invalid.");
+    if (!(await canEnterSubjectScores(ctx, user, schoolClass, subject, term.sessionId))) throw new Error("You are not assigned to this class and subject.");
     const [registrations, scores] = await Promise.all([
       Promise.all(students.map((student) => ctx.db.query("studentSubjects").withIndex("by_student_session", (q) => q.eq("studentId", student._id).eq("sessionId", term.sessionId)).collect())),
       ctx.db.query("scores").withIndex("by_class_term_subject", (q) => q.eq("classId", classId).eq("termId", termId).eq("subjectId", subjectId)).collect(),
@@ -65,7 +67,7 @@ export const saveScore = mutation({
     exam: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireStaffRole(ctx, ["admin"]);
+    const user = await requireStaffRole(ctx, ["admin", "subject_teacher"]);
     const [student, subject, schoolClass, term, settings, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -76,6 +78,7 @@ export const saveScore = mutation({
     ]);
     if (!student || student.status !== "active" || student.currentClassId !== args.classId) throw new Error("Student is not active in the selected class.");
     if (!subject || !schoolClass || !term || term.sessionId !== args.sessionId) throw new Error("The selected class, subject, term, or session is invalid.");
+    if (!(await canEnterSubjectScores(ctx, user, schoolClass, subject, args.sessionId))) throw new Error("You are not assigned to this class and subject.");
     if (!registration.some((row) => row.subjectId === args.subjectId)) throw new Error("The student is not registered for this subject in the session.");
     if (term.isPublished) throw new Error("Published term results are locked.");
     const weights = settings ?? { ca1Max: 20, ca2Max: 20, examMax: 60, basicGradingScale: DEFAULT_BASIC_GRADES, sssGradingScale: DEFAULT_SSS_GRADES };
@@ -120,7 +123,7 @@ export const saveMilestone = mutation({
     eccdeMilestone: v.union(v.literal("Emerging"), v.literal("Developing"), v.literal("Achieved")),
   },
   handler: async (ctx, args) => {
-    await requireStaffRole(ctx, ["admin"]);
+    const user = await requireStaffRole(ctx, ["admin", "subject_teacher"]);
     const [student, subject, schoolClass, term, registration] = await Promise.all([
       ctx.db.get(args.studentId),
       ctx.db.get(args.subjectId),
@@ -130,6 +133,7 @@ export const saveMilestone = mutation({
     ]);
     if (!student || student.status !== "active" || student.currentClassId !== args.classId || !schoolClass) throw new Error("Student is not active in this class.");
     if (!subject || !term || term.sessionId !== args.sessionId || term.isPublished) throw new Error("Subject or term is invalid or locked.");
+    if (!(await canEnterSubjectScores(ctx, user, schoolClass, subject, args.sessionId))) throw new Error("You are not assigned to this class and subject.");
     if (schoolClass.section !== "pre_nursery" && schoolClass.section !== "nursery") throw new Error("Milestone ratings are only for Pre-Nursery and Nursery.");
     if (!registration.some((row) => row.subjectId === args.subjectId)) throw new Error("Student is not registered for this learning area.");
     const existingRows = await ctx.db.query("scores").withIndex("by_student_term", (q) => q.eq("studentId", args.studentId).eq("termId", args.termId)).collect();
@@ -145,10 +149,12 @@ export const saveMilestone = mutation({
 export const submitSubjectResults = mutation({
   args: { classId: v.id("classes"), subjectId: v.id("subjects"), termId: v.id("terms") },
   handler: async (ctx, { classId, subjectId, termId }) => {
-    await requireStaffRole(ctx, ["admin"]);
+    const user = await requireStaffRole(ctx, ["admin", "subject_teacher"]);
     const term = await ctx.db.get(termId);
     const schoolClass = await ctx.db.get(classId);
-    if (!term || !schoolClass || term.isPublished) throw new Error("Term or class is unavailable or already published.");
+    const subject = await ctx.db.get(subjectId);
+    if (!term || !schoolClass || !subject || term.isPublished) throw new Error("Term or class is unavailable or already published.");
+    if (!(await canEnterSubjectScores(ctx, user, schoolClass, subject, term.sessionId))) throw new Error("You are not assigned to this class and subject.");
     const rows = await ctx.db.query("scores").withIndex("by_class_term_subject", (q) => q.eq("classId", classId).eq("termId", termId).eq("subjectId", subjectId)).collect();
     const students = await ctx.db.query("students").withIndex("by_status_class", (q) => q.eq("status", "active").eq("currentClassId", classId)).collect();
     const registrations = await Promise.all(students.map((student) =>

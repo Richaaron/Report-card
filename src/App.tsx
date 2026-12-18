@@ -12,6 +12,7 @@ import {
 import { navItems, students as initialStudents, subjects, type Student } from "./data";
 import { api } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { DEFAULT_ADMIN_EMAIL, DEFAULT_ADMIN_PASSWORD } from "../convex/defaultAdmin";
 
 const iconMap = { LayoutDashboard, UsersRound, ClipboardList, Table2, FileText, Settings2 };
 const demoScores = [
@@ -33,12 +34,13 @@ function Shell({ children, user }: { children: ReactNode; user: CurrentUser | nu
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isAdmin = user?.role === "admin";
-  const visibleNav = navItems.filter((item) => item.to !== "/settings" || isAdmin)
-    .filter((item) => item.to !== "/score-entry" || isAdmin)
-    .filter((item) => item.to !== "/students" || isAdmin)
-    .filter((item) => item.to !== "/reports" || isAdmin);
   const isFormTeacher = user?.teacherRoles?.includes("form_teacher") || user?.role === "form_teacher";
   const isSubjectTeacher = user?.teacherRoles?.includes("subject_teacher") || user?.role === "subject_teacher";
+  const canEnterScores = isAdmin || isSubjectTeacher;
+  const visibleNav = navItems.filter((item) => item.to !== "/settings" || isAdmin)
+    .filter((item) => item.to !== "/score-entry" || canEnterScores)
+    .filter((item) => item.to !== "/students" || isAdmin)
+    .filter((item) => item.to !== "/reports" || isAdmin);
   const roleLabel = isAdmin ? "Administrator"
     : isFormTeacher && isSubjectTeacher ? "Form & subject teacher"
       : isFormTeacher ? "Form teacher" : isSubjectTeacher ? "Subject teacher" : "Preview";
@@ -304,7 +306,10 @@ function ConnectedScoreEntry() {
   const selectedClass = classOptions.find((item) => item._id === classId);
   const terms = options?.terms ?? [];
   const selectedTerm = terms.find((item) => item._id === termId);
-  const availableSubjects = options?.subjects.filter((item) => item.section === selectedClass?.section) ?? [];
+  const classSubjects = options?.classSubjects ?? null;
+  const availableSubjects = selectedClass
+    ? (options?.subjects ?? []).filter((item) => classSubjects ? classSubjects[classId]?.includes(item._id) : item.section === selectedClass.section)
+    : [];
   const selectedSubject = availableSubjects.find((item) => item._id === subjectId);
   const entry = useQuery(api.results.getScoreEntryRows, classId && termId && subjectId
     ? { classId: classId as Id<"classes">, termId: termId as Id<"terms">, subjectId: subjectId as Id<"subjects"> }
@@ -790,17 +795,16 @@ function StaffSignIn() {
   const passwordAuth = useSignInWithUsernamePassword({
     signInWithUsernamePassword: api.auth.signInWithEmailAndPassword,
   });
-  const bootstrapAdmin = useMutation(api.setup.bootstrapAdmin);
+  const ensureDefaultAdmin = useMutation(api.setup.ensureDefaultAdmin);
   const [error, setError] = useState<string | null>(null);
-  const [email, setEmail] = useState("");
-  const [adminPassword, setAdminPassword] = useState("");
+  const [email, setEmail] = useState(DEFAULT_ADMIN_EMAIL);
+  const [adminPassword, setAdminPassword] = useState(DEFAULT_ADMIN_PASSWORD);
   const [teacherId, setTeacherId] = useState("");
   const [teacherPassword, setTeacherPassword] = useState("");
-  const [bootstrapName, setBootstrapName] = useState("");
-  const [bootstrapEmail, setBootstrapEmail] = useState("");
-  const [setupSecret, setSetupSecret] = useState("");
-  const [bootstrapPassword, setBootstrapPassword] = useState("");
-  const [bootstrapPending, setBootstrapPending] = useState(false);
+
+  useEffect(() => {
+    ensureDefaultAdmin({}).then((result) => setEmail(result.email)).catch(() => undefined);
+  }, [ensureDefaultAdmin]);
 
   async function signIn(identity: string, password: string) {
     setError(null);
@@ -818,32 +822,10 @@ function StaffSignIn() {
     await signIn(teacherId, teacherPassword);
   }
 
-  async function handleBootstrap(event: React.FormEvent) {
-    event.preventDefault();
-    setBootstrapPending(true);
-    setError(null);
-    try {
-      await bootstrapAdmin({ name: bootstrapName, email: bootstrapEmail, setupSecret, password: bootstrapPassword });
-      setEmail(bootstrapEmail);
-      setAdminPassword(bootstrapPassword);
-      setBootstrapName("");
-      setSetupSecret("");
-      setBootstrapPassword("");
-      setError("Administrator account initialized. Signing in…");
-      const result = await passwordAuth.signIn({ username: bootstrapEmail, password: bootstrapPassword });
-      if (result.status !== "complete") setError("Administrator is initialized. Sign in with the email and password you just set.");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not initialize the administrator account.");
-    } finally {
-      setBootstrapPending(false);
-    }
-  }
-
-  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><div className="portal-icon"><ShieldCheck size={22} /></div><h1>Staff sign in</h1><p>Administrators sign in with their school email. Teachers use the teacher ID issued by an administrator.</p>{error && <div className="auth-error" role="alert">{error}</div>}
+  return <div className="portal-wrap"><div className="portal-brand"><div className="brand-mark"><BookOpenCheck size={19} /></div><strong>ClassLedger</strong></div><section className="portal-card"><div className="portal-icon"><ShieldCheck size={22} /></div><h1>Staff sign in</h1><p>A default administrator account is ready to use with the pre-filled credentials below. Teachers sign in with the ID issued by an administrator.</p>{error && <div className="auth-error" role="alert">{error}</div>}
     <form onSubmit={handleAdminSignIn}><label>Administrator email<input type="email" required autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} /></label><button className="btn btn-primary" disabled={passwordAuth.pending}>{passwordAuth.pending ? "Signing in…" : "Administrator sign in"}</button></form>
     <details><summary>Teacher sign in</summary><form onSubmit={handleTeacherSignIn}><label>Teacher ID<input required autoComplete="username" value={teacherId} onChange={(event) => setTeacherId(event.target.value)} /></label><label>Password<input required type="password" autoComplete="current-password" value={teacherPassword} onChange={(event) => setTeacherPassword(event.target.value)} /></label><button className="btn btn-secondary" disabled={passwordAuth.pending}>Teacher sign in</button></form></details>
-    <details><summary>First-time administrator setup</summary><p>One-time setup requires the secret configured by the deployment administrator. Self-service sign-up is disabled.</p><form onSubmit={handleBootstrap}><label>Administrator name<input required value={bootstrapName} onChange={(event) => setBootstrapName(event.target.value)} /></label><label>Administrator email<input type="email" required value={bootstrapEmail} onChange={(event) => setBootstrapEmail(event.target.value)} /></label><label>One-time setup secret<input type="password" required minLength={32} autoComplete="off" value={setupSecret} onChange={(event) => setSetupSecret(event.target.value)} /></label><label>Choose administrator password<input required type="password" minLength={10} autoComplete="new-password" value={bootstrapPassword} onChange={(event) => setBootstrapPassword(event.target.value)} /></label><button className="btn btn-secondary" disabled={bootstrapPending}>{bootstrapPending ? "Setting up…" : "Initialize administrator"}</button></form></details>
-    <small>Only active, administrator-provisioned accounts can access staff tools.</small></section><span className="portal-foot">Secure staff access · ClassLedger</span></div>;
+    <small>Default administrator: <strong>{DEFAULT_ADMIN_EMAIL}</strong> · <strong>{DEFAULT_ADMIN_PASSWORD}</strong>. Replace these defaults before using the app for real.</small></section><span className="portal-foot">Secure staff access · ClassLedger</span></div>;
 }
 
 function AuthenticationBoundary() {
@@ -862,12 +844,13 @@ function AccessNotice() {
 function Workspace({ user }: { user: CurrentUser | null }) {
   const [rows, setRows] = useState<Student[]>(initialStudents);
   const isAdmin = user?.role === "admin";
+  const canEnterScores = isAdmin || user?.teacherRoles?.includes("subject_teacher") || user?.role === "subject_teacher";
   const isDemo = !import.meta.env.VITE_CONVEX_URL;
   return <Shell user={user}><Routes>
     <Route path="/" element={<Navigate to="/dashboard" replace />} />
     <Route path="/dashboard" element={<Dashboard />} />
     <Route path="/students" element={isAdmin ? user ? <ConnectedStudentsPage /> : <StudentsPage rows={rows} setRows={setRows} /> : isDemo ? <StudentsPage rows={rows} setRows={setRows} /> : <AccessNotice />} />
-    <Route path="/score-entry" element={isAdmin ? <ConnectedScoreEntry /> : <AccessNotice />} />
+    <Route path="/score-entry" element={canEnterScores ? <ConnectedScoreEntry /> : <AccessNotice />} />
     <Route path="/broadsheet" element={isDemo ? <Broadsheet isAdmin={isAdmin} /> : <ConnectedBroadsheet isAdmin={isAdmin} />} />
     <Route path="/reports" element={isDemo ? <ReportCards isAdmin={isAdmin} /> : isAdmin ? <ConnectedReportCards /> : <AccessNotice />} />
     <Route path="/settings" element={isAdmin ? <SettingsPage /> : <AccessNotice />} />
