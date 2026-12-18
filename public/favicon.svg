@@ -1,4 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
-  <rect width="40" height="40" rx="11" fill="#245c47"/>
-  <path d="M9 12.5c4.2-1.6 7.8-.9 11 1.4v15c-3.2-2.3-6.8-3-11-1.4zm22 0c-4.2-1.6-7.8-.9-11 1.4v15c3.2-2.3 6.8-3 11-1.4z" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+  <defs>
+    <linearGradient id="cl-grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a3f8f"/>
+      <stop offset="1" stop-color="#282150"/>
+    </linearGradient>
+  </defs>
+  <rect width="40" height="40" rx="12" fill="url(#cl-grad)"/>
+  <path d="M9 12.5c4.2-1.6 7.8-.9 11 1.4v15c-3.2-2.3-6.8-3-11-1.4zm22 0c-4.2-1.6-7.8-.9-11 1.4v15c3.2-2.3 6.8-3 11-1.4z" fill="none" stroke="#f6ece0" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"/>
+  <circle cx="31" cy="9" r="3.4" fill="#cf5b3c"/>
+  <circle cx="9" cy="9" r="2.2" fill="#e2a53a"/>
 </svg>

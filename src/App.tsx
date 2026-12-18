@@ -5,7 +5,7 @@ import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { useSignInWithUsernamePassword } from "@convex-dev/auth/methods/username-password/react";
 import {
   ArrowDownToLine, ArrowRight, Bell, BookOpenCheck, Check, ChevronDown, ChevronLeft,
-  ChevronRight, CircleHelp, ClipboardCheck, ClipboardList, FileSpreadsheet, FileText,
+  ChevronRight, ClipboardCheck, ClipboardList, FileSpreadsheet, FileText,
   GraduationCap, LayoutDashboard, Menu, MoreHorizontal, Plus, Printer, Search,
   Settings2, ShieldCheck, Sparkles, Table2, Upload, UsersRound, X,
 } from "lucide-react";
@@ -44,54 +44,39 @@ function Shell({ children, user }: { children: ReactNode; user: CurrentUser | nu
   const roleLabel = isAdmin ? "Administrator"
     : isFormTeacher && isSubjectTeacher ? "Form & subject teacher"
       : isFormTeacher ? "Form teacher" : isSubjectTeacher ? "Subject teacher" : "Preview";
+  const initials = (user?.name ?? "School staff").split(" ").map((part) => part[0]).slice(0, 2).join("").toUpperCase();
   return (
     <div className="app-shell">
-      {sidebarOpen && <button className="mobile-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close navigation" />}
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
-        <div className="brand">
-          <div className="brand-mark"><BookOpenCheck size={19} /></div>
-          <div><strong>ClassLedger</strong><span>School management</span></div>
-          <button className="icon-btn sidebar-close" onClick={() => setSidebarOpen(false)} aria-label="Close menu"><X size={18} /></button>
+      <header className="masthead">
+        <div className="masthead-inner">
+          <Link className="brand" to="/dashboard" onClick={() => setSidebarOpen(false)}>
+            <span className="brand-mark"><BookOpenCheck size={22} /></span>
+            <span className="brand-copy"><strong>ClassLedger</strong><em>Results &amp; reports</em></span>
+          </Link>
+          <div className="school-switch">
+            <span className="school-avatar">G</span>
+            <span className="school-name"><strong>Greenfield Academy</strong><span>Lagos, Nigeria</span></span>
+          </div>
+          <div className="masthead-actions">
+            <span className="preview-tag">{roleLabel}</span>
+            <button className="icon-btn notification-btn" aria-label="Notifications"><Bell size={19} /><i /></button>
+            <span className="top-avatar">{initials}</span>
+            <button className="icon-btn mobile-menu" onClick={() => setSidebarOpen((open) => !open)} aria-label="Toggle navigation">{sidebarOpen ? <X size={20} /> : <Menu size={20} />}</button>
+          </div>
         </div>
-        <div className="school-switch">
-          <div className="school-avatar">G</div>
-          <div className="school-name"><strong>Greenfield Academy</strong><span>Lagos, Nigeria</span></div>
-          <ChevronDown size={16} className="muted" />
-        </div>
-        <div className="nav-caption">WORKSPACE</div>
-        <nav className="navigation">
+        <nav className={`primary-nav ${sidebarOpen ? "open" : ""}`} aria-label="Primary">
           {visibleNav.map((item) => {
             const Icon = iconMap[item.icon as keyof typeof iconMap];
             const active = location.pathname === item.to || (item.to === "/dashboard" && location.pathname === "/");
             return <Link key={item.to} to={item.to} className={`nav-link ${active ? "active" : ""}`} onClick={() => setSidebarOpen(false)}>
-              <Icon size={18} strokeWidth={active ? 2.2 : 1.8} /><span>{item.title}</span>
+              <Icon size={17} strokeWidth={active ? 2.2 : 1.8} /><span>{item.title}</span>
               {item.to === "/score-entry" && <span className="nav-badge">3</span>}
             </Link>;
           })}
         </nav>
-        <div className="nav-caption second-caption">SYSTEM</div>
-        {isAdmin && <Link className="nav-link" to="/settings"><CircleHelp size={18} /><span>Help & support</span></Link>}
-        <div className="sidebar-bottom">
-          {isAdmin && <div className="plan-card"><div className="plan-icon"><Sparkles size={16} /></div><strong>Ready for a new term?</strong><p>Set up your session and get your school ready.</p><Link to="/settings">Complete setup <ArrowRight size={14} /></Link></div>}
-          <button className="profile-button">
-            <div className="profile-avatar">AO</div>
-            <span className="profile-info"><strong>{user?.name ?? "School staff"}</strong><small>{roleLabel}</small></span>
-            <MoreHorizontal size={19} />
-          </button>
-        </div>
-      </aside>
+      </header>
+      {sidebarOpen && <button className="mobile-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close navigation" />}
       <main className="main-area">
-        <header className="topbar">
-          <div className="breadcrumbs">
-            <button className="icon-btn mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open menu"><Menu size={19} /></button>
-            <span>Workspace</span><ChevronRight size={14} />            <strong>{visibleNav.find((item) => item.to === location.pathname)?.title ?? "Overview"}</strong>
-          </div>
-          <div className="top-actions">
-            <span className="preview-tag">{roleLabel.toUpperCase()}</span>
-            <button className="icon-btn notification-btn" aria-label="Notifications"><Bell size={18} /><i /></button>
-            <div className="top-avatar">AO</div>
-          </div>
-        </header>
         <div className="page-content">{children}</div>
       </main>
     </div>
