@@ -5,9 +5,11 @@ import { LinearGradient } from "expo-linear-gradient";
 import { Avatar, Card, Pill, SectionTitle, StatTile } from "../ui";
 import { colors, fonts, radius, shadow } from "../theme";
 import { classAverage, gradeFor, students, studentAverage } from "../data";
+import { useAppData } from "../app-data";
 import type { TabKey } from "../tabs";
 
 export default function OverviewScreen({ onNavigate }: { onNavigate: (tab: TabKey) => void }) {
+  const { user } = useAppData();
   const avg = classAverage();
   const ranked = [...students]
     .map((s) => ({ s, avg: studentAverage(s.id) }))
@@ -17,7 +19,7 @@ export default function OverviewScreen({ onNavigate }: { onNavigate: (tab: TabKe
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <Text style={styles.eyebrow}>Primary 5 A · 2025/26 · Second term</Text>
-      <Text style={styles.title}>Good morning, Mrs. Bello</Text>
+      <Text style={styles.title}>Good morning, {user?.name ?? "Mrs. Bello"}</Text>
       <Text style={styles.subtitle}>Here is how your class is tracking this term.</Text>
 
       <LinearGradient colors={[colors.clay, "#e08a4a"]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.hero}>

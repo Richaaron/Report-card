@@ -5,15 +5,26 @@ import { LinearGradient } from "expo-linear-gradient";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { tabs, type TabKey } from "./tabs";
 import { colors, fonts, radius, shadow } from "./theme";
+import { useAppData } from "./app-data";
 import OverviewScreen from "./screens/OverviewScreen";
 import StudentsScreen from "./screens/StudentsScreen";
 import ScoreEntryScreen from "./screens/ScoreEntryScreen";
 import BroadsheetScreen from "./screens/BroadsheetScreen";
 import ReportCardsScreen from "./screens/ReportCardsScreen";
+import MoreScreen from "./screens/MoreScreen";
+
+const roleLabels: Record<string, string> = {
+  admin: "Admin",
+  subject_teacher: "Subject",
+  form_teacher: "Form",
+  parent: "Parent",
+};
 
 export default function RootNavigator() {
   const [tab, setTab] = useState<TabKey>("overview");
   const insets = useSafeAreaInsets();
+  const { user, schoolName } = useAppData();
+  const roleLabel = roleLabels[user?.role ?? "admin"] ?? "Admin";
 
   return (
     <View style={styles.root}>
@@ -22,14 +33,14 @@ export default function RootNavigator() {
           <View style={styles.brandMark}>
             <Ionicons name="school-outline" size={18} color={colors.indigo} />
           </View>
-          <View>
+          <View style={{ flex: 1 }}>
             <Text style={styles.brandName}>ClassLedger</Text>
-            <Text style={styles.brandSub}>Greenfield Academy · Lagos</Text>
+            <Text style={styles.brandSub} numberOfLines={1}>{schoolName}</Text>
           </View>
         </View>
         <View style={styles.appBarRight}>
           <View style={styles.rolePill}>
-            <Text style={styles.roleText}>Admin</Text>
+            <Text style={styles.roleText}>{roleLabel}</Text>
           </View>
           <View style={styles.bell}>
             <Ionicons name="notifications-outline" size={18} color={colors.surface} />
@@ -44,6 +55,7 @@ export default function RootNavigator() {
         {tab === "scores" && <ScoreEntryScreen />}
         {tab === "broadsheet" && <BroadsheetScreen />}
         {tab === "reports" && <ReportCardsScreen />}
+        {tab === "more" && <MoreScreen />}
       </View>
 
       <View style={[styles.tabBar, { paddingBottom: insets.bottom + 8 }]}>
