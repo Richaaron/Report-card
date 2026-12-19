@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "ClassLedger",
+    "slug": "classledger",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "classledger",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-font"],
+    "ios": {
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.classledger.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#282150",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    }
+  }
+}
